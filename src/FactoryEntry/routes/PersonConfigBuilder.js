@@ -45,6 +45,19 @@ router.get('/receptionist', async (req, res) => {
     }
 });
 
+// 免冠照片人脸校验（原表单 onVisitorFaceChange 同款接口）
+// 浏览器把 imageField 的 url 传过来，服务端中转去问 dingplus/image/check
+router.post('/face-check', async (req, res) => {
+    try {
+        // checkFace 自己就带 ok / code / msg，原样返回，别再套一层 ok 把它覆盖掉
+        const r = await svc.checkFace(req.body && req.body.picUrl);
+        res.json(r);
+    } catch (e) {
+        console.error("   [人脸校验] 失败：" + e.message);
+        res.status(500).json({ ok: false, code: 0, msg: e.message });
+    }
+});
+
 // 把录入的信息 + 已上传的文件，组装成 PERSON_DB 配置代码
 router.post('/build', async (req, res) => {
     try {

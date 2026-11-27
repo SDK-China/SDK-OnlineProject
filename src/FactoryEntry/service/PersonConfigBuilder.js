@@ -179,6 +179,64 @@ const buildImageItem = (raw) => {
 };
 
 // ==========================================
+// 2.5 免冠照片人脸校验
+//     原样复刻原表单 onVisitorFaceChange → checkFaceApi 的那一次请求：
+//     POST {picUrl, acToken}，服务端返回 code：
+//       200 → 通过
+//       500 → 不通过（⚠️ 注意：token 给错时也返回 500，与"人不合格"同码，
+//             所以下面 500 的提示里特意带了一句令牌自检，免得把令牌问题当成照片问题）
+//       401 → 没带 token（空/缺省/null 才 401，token 内容对不对它不区分）
+//     判据与表单完全一致，不自己加任何额外规则
+// ==========================================
+const checkFace = async (picUrl) => {
+    const FC = CFG.faceCheck || {};
+    const url = String(picUrl || "").trim();
+    if (!url) throw new Error("缺少图片地址 picUrl");
+
+    if (FC.enabled === false) {
+        return { ok: true, code: 0, skipped: true, msg: "人脸校验已关闭（faceCheck.enabled = false）" };
+    }
+
+    const res = await axios.post(FC.url, {
+        picUrl: url,
+        acToken: FC.acToken
+    }, {
+        headers: {
+            "Content-Type": "application/json",
+            "Origin": CFG.origin,
+            "Accept": "application/json, text/plain, */*",
+            "User-Agent": BROWSER_UA
+        },
+        timeout: FC.timeoutMs || 20000,
+        validateStatus: () => true
+    });
+
+    const body = res.data || {};
+    const code = Number(body.code);
+
+    if (code === 200) return { ok: true, code: 200, msg: "人脸校验通过" };
+    if (code === 500) {
+        return {
+            ok: false, code: 500,
+            msg: "人脸照片校验不通过，请重新上传！",
+            hint: "若确认照片没问题，多半是令牌不对：拿一张已知合格的照片复核 faceCheck.acToken"
+        };
+    }
+    if (code === 401) {
+        return {
+            ok: false, code: 401,
+            msg: "人脸校验未携带令牌（acToken 为空）—— 请检查配置里的 faceCheck.acToken，或环境变量 FE_FACE_ACTOKEN"
+        };
+    }
+
+    return {
+        ok: false,
+        code: code || res.status,
+        msg: "人脸校验服务返回异常：" + JSON.stringify(body).slice(0, 150)
+    };
+};
+
+// ==========================================
 // 3. 生成 PERSON_DB 配置代码
 // ==========================================
 const b64 = (s) => Buffer.from(String(s), "utf8").toString("base64");
@@ -535,6 +593,7 @@ module.exports = {
     signAttachment,
     uploadAttachment,
     buildImageItem,
+    checkFace,
     buildEntry,
     getReceptionistMap,
     lookupReceptionistLocal,

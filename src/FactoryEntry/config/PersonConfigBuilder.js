@@ -23,6 +23,20 @@ const BuilderConfig = {
     // 免冠照片：钉钉图片服务（已验证 CORS 允许浏览器直传，不占本服务器带宽）
     imageServiceUrl: "https://dingtalk.avaryholding.com:8443/dingplus/image/uploadFile",
 
+    // 免冠照片人脸校验：原表单 onVisitorFaceChange 里 checkFaceApi 的同一个接口
+    // 参数与表单完全一致 {picUrl, acToken} —— 返回 code 200 通过 / 500 人像不合格 / 401 没带令牌
+    // ⚠️ 该接口 CORS 只放行 iw68lh.aliwork.com，浏览器不能直连，必须经本服务中转
+    // ⚠️ 坑：令牌给错时服务端返回 500（和"人像不合格"同一个码），只有令牌为空才 401。
+    //    所以看到"人脸校验不通过"而照片明明没问题时，先用一张已知合格的照片复核 acToken。
+    faceCheck: {
+        url: "https://dingtalk.avaryholding.com:8443/dingplus/image/check",
+        // 访客身份令牌，取自已验证有效的 LOC_CONFIGS[*].query.acToken（鹏鼎/礼鼎两枚实测均可用）
+        // 想换令牌不必改代码：在环境变量里设 FE_FACE_ACTOKEN 即可覆盖
+        acToken: process.env.FE_FACE_ACTOKEN || "E5EF067A42A792436902EB275DCCA379812FF4A4A8A756BE0A1659704557309F",
+        enabled: true,
+        timeoutMs: 20000
+    },
+
     // 大小上限：附件经本服务器中转，Vercel 请求体上限 4.5MB；本地直跑不受限
     limits: {
         imageMB: 50,

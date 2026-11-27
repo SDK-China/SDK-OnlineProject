@@ -325,7 +325,11 @@
 
             var st = document.createElement("span");
             if (f.status === "ok") { st.className = "st-ok"; st.textContent = "✅ 已上传"; }
-            else if (f.status === "err") { st.className = "st-err"; st.textContent = "❌ " + (f.errorMsg || "失败"); }
+            else if (f.status === "err") {
+                st.className = "st-err";
+                st.textContent = "❌ " + (f.errorMsg || "失败");
+                st.title = f.errorHint || f.errorMsg || "";
+            }
             else { st.className = "st-wait"; st.textContent = "⏳ 上传中"; }
 
             row.appendChild(nm);
@@ -355,6 +359,18 @@
     }
 
     // ---------- 上传 ----------
+    // 免冠照片人脸校验：原表单 onVisitorFaceChange 用的同一个接口
+    // （那个接口 CORS 只放行宜搭域名，浏览器不能直连，所以由本服务中转）
+    function checkFaceImage(picUrl) {
+        return fetch("/FactoryEntry/Builder/face-check", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ picUrl: picUrl })
+        }).then(function (r) { return r.json(); })
+            .then(function (j) { return j || { ok: false, code: 0, msg: "人脸校验无响应" }; })
+            .catch(function (e) { return { ok: false, code: 0, msg: "人脸校验请求失败：" + e.message }; });
+    }
+
     function uploadImage(file) {
         var fd = new FormData();
         fd.append("file", file);
@@ -368,6 +384,18 @@
                     name: file.name, size: file.size,
                     imgURL: j.content.imgURL, downloadURL: j.content.downloadURL, url: j.content.url
                 };
+            })
+            .then(function (item) {
+                // 🌟 上传成功 ≠ 照片合格：过了人脸校验才允许进配置
+                return checkFaceImage(item.url).then(function (r) {
+                    if (!r || !r.ok) {
+                        var err = new Error((r && r.msg) || "人脸照片校验不通过，请重新上传！");
+                        err.faceCode = r && r.code;
+                        err.hint = r && r.hint;      // 详细说明，悬停才看，别撑爆文件行
+                        throw err;
+                    }
+                    return item;
+                });
             });
     }
 
@@ -397,6 +425,7 @@
             }).catch(function (e) {
                 rec.status = "err";
                 rec.errorMsg = e.message;
+                rec.errorHint = e.hint || "";
                 renderFileList(slot.key);
             });
         });
