@@ -25,8 +25,14 @@ const K = {
     personIndex: (loc) => `FePersonIndex:${loc}`,
     // 人员原始顺序（报文里人员表格的顺序），用 JSON 数组存
     personOrder: (loc) => `FePersonOrder:${loc}`,
-    // 参与续期状态：enabled = 额外启用（原本不在查询名单里的人），disabled = 停用
+    // 🌟 是否查询（是否参与续期点名）：FeEnabled 是唯一真相
+    //    FeQueryOrder 存同一个名单的顺序 —— 查询顺序决定出单计划顺序，不能丢
+    //    FeDisabled 已废弃（只有"不在 FeEnabled 里"才是关闭），迁移后清空，代码不再写它
     enabled: (loc) => `FeEnabled:${loc}`,
+    queryOrder: (loc) => `FeQueryOrder:${loc}`,
+    // 🌟 是否续期（查询到要到期了，给不给他出单）—— 与「是否查询」是两个独立开关
+    //    查询开启但续期关闭 = 只查状态、不自动出单
+    renew: (loc) => `FeRenew:${loc}`,
     disabled: (loc) => `FeDisabled:${loc}`,
     meta: 'FeMeta'
 };
@@ -151,6 +157,12 @@ const removePerson = async (loc, idBase64) => {
     await redis.srem(K.bindIndex(loc), idBase64);
     await redis.srem(K.enabled(loc), idBase64);
     await redis.srem(K.disabled(loc), idBase64);
+    // 从「是否查询」顺序表里移除，否则顺序表会留下已删的人
+    {
+        const qOrder = await readOrder(K.queryOrder(loc));
+        const qNext = qOrder.filter(x => x !== idBase64);
+        if (qNext.length !== qOrder.length) await redis.set(K.queryOrder(loc), JSON.stringify(qNext));
+    }
     // 从顺序表里移除
     const raw = await redis.get(K.personOrder(loc)).catch(() => null);
     let order = [];
@@ -169,27 +181,96 @@ const savePersonOrder = async (loc, ids) => {
     await redis.set(K.personOrder(loc), JSON.stringify(arr));
 };
 
-// 读某厂区的"额外启用"与"停用"名单
+// 读某厂区「查询已开启」的人（Set，仅用于集合判断；要顺序请用 loadQueryList）
 const loadEnabled = async (loc) => {
     const arr = await redis.smembers(K.enabled(loc)).catch(() => []);
     return new Set(Array.isArray(arr) ? arr : []);
 };
+// ⚠️ 已废弃：现在只有"不在 FeEnabled 里"才算关闭。保留只为迁移时读旧数据
 const loadDisabled = async (loc) => {
     const arr = await redis.smembers(K.disabled(loc)).catch(() => []);
     return new Set(Array.isArray(arr) ? arr : []);
 };
 
-// 设置某个人的参与状态
-// on=true  → 从 disabled 移除；若他本来不在查询名单里，再加进 enabled
-// on=false → 从 enabled 移除；加进 disabled
-const setPersonEnabled = async (loc, idBase64, on, inBaseList) => {
+// 读顺序表（JSON 数组；兼容历史被存成逗号串的情况）
+const readOrder = async (key) => {
+    const raw = await redis.get(key).catch(() => null);
+    if (Array.isArray(raw)) return raw;
+    if (typeof raw === 'string' && raw) {
+        try { const p = JSON.parse(raw); return Array.isArray(p) ? p : String(raw).split(','); }
+        catch (e) { return String(raw).split(','); }
+    }
+    return [];
+};
+
+// 🌟 读某厂区「是否查询」的完整名单，按 FeQueryOrder 保序
+//    查询顺序 = 出单计划顺序（calculatePlan 按 statusMap 的键顺序遍历），必须稳定
+const loadQueryList = async (loc) => {
+    const arr = await redis.smembers(K.enabled(loc)).catch(() => []);
+    const set = new Set(Array.isArray(arr) ? arr : []);
+    if (set.size === 0) return [];
+    const order = await readOrder(K.queryOrder(loc));
+    const out = [];
+    const seen = new Set();
+    for (const id of order) {
+        if (set.has(id) && !seen.has(id)) { out.push(id); seen.add(id); }
+    }
+    for (const id of set) {                 // 顺序表里漏掉的（历史数据）补在末尾
+        if (!seen.has(id)) { out.push(id); seen.add(id); }
+    }
+    return out;
+};
+
+// 设置某个人「是否查询」：on=true 开启，on=false 关闭
+// 开启 = 进 FeEnabled + 追加到顺序表末尾；关闭 = 从两者移出
+const setPersonEnabled = async (loc, idBase64, on) => {
+    const order = await readOrder(K.queryOrder(loc));
     if (on) {
-        await redis.srem(K.disabled(loc), idBase64);
-        if (!inBaseList) await redis.sadd(K.enabled(loc), idBase64);
+        await redis.sadd(K.enabled(loc), idBase64);
+        if (!order.includes(idBase64)) {
+            order.push(idBase64);
+            await redis.set(K.queryOrder(loc), JSON.stringify(order));
+        }
     } else {
         await redis.srem(K.enabled(loc), idBase64);
-        await redis.sadd(K.disabled(loc), idBase64);
+        const next = order.filter(x => x !== idBase64);
+        if (next.length !== order.length) {
+            await redis.set(K.queryOrder(loc), JSON.stringify(next));
+        }
     }
+    // 旧的停用集合不再参与判断，顺手清掉这一条，避免残留误导
+    await redis.srem(K.disabled(loc), idBase64);
+};
+
+// 迁移/批量设置：把某厂区「是否查询」的名单整体写成指定内容（保序）
+const saveQueryList = async (loc, ids) => {
+    const arr = (Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x);
+    const uniq = [...new Set(arr)];
+    await redis.del(K.enabled(loc));
+    if (uniq.length) await redis.sadd(K.enabled(loc), ...uniq);
+    await redis.set(K.queryOrder(loc), JSON.stringify(uniq));
+    await redis.del(K.disabled(loc));   // 停用集合废弃，清空
+    return uniq;
+};
+
+// 🌟 读某厂区「是否续期」名单（Set）。默认跟查询名单一致，可单独关掉某个人
+const loadRenewList = async (loc) => {
+    const arr = await redis.smembers(K.renew(loc)).catch(() => []);
+    return new Set(Array.isArray(arr) ? arr : []);
+};
+
+// 设置某个人「是否续期」：on=true 出单，false 只查不续
+const setPersonRenew = async (loc, idBase64, on) => {
+    if (on) await redis.sadd(K.renew(loc), idBase64);
+    else await redis.srem(K.renew(loc), idBase64);
+};
+
+// 迁移/批量设置：整体写入某厂区「是否续期」名单
+const saveRenewList = async (loc, ids) => {
+    const arr = [...new Set((Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x))];
+    await redis.del(K.renew(loc));
+    if (arr.length) await redis.sadd(K.renew(loc), ...arr);
+    return arr;
 };
 
 // 把库里的配置覆盖到内存里的 LOC_CONFIGS
@@ -197,7 +278,8 @@ const setPersonEnabled = async (loc, idBase64, on, inBaseList) => {
 // 水合结果短时缓存：hydrate 是幂等的（同样的值反复覆盖），
 // 缓存只为省掉 Upstash 每次约 500ms 的往返；写操作请传 { force: true }
 let hydrateCache = { at: 0, result: null };
-// 记录每个厂区「代码里原本的查询名单」，避免反复合并造成累积
+// ⚠️ 已废弃：以前用来记录「代码里原本的查询名单」。
+//    现在 visitorIdNos 完全由 FeEnabled 决定，代码里那份已清空，这里保持空 Map 只为兼容旧引用
 const baseVisitorNos = new Map();
 
 const hydrate = async (locConfigs, opts = {}) => {
@@ -213,12 +295,11 @@ const hydrate = async (locConfigs, opts = {}) => {
 
         try {
             // ⚡ 三类数据并行取，别串行等（每次 Redis 往返约 500ms）
-            const [rmap, bmap, pmap, extra, off] = await Promise.all([
+            const [rmap, bmap, pmap, qlist] = await Promise.all([
                 loadReceptionists(locKey),
                 loadBindings(locKey),
                 loadPersons(locKey),
-                loadEnabled(locKey),
-                loadDisabled(locKey)
+                loadQueryList(locKey)
             ]);
 
             if (Object.keys(rmap).length) {
@@ -234,17 +315,12 @@ const hydrate = async (locConfigs, opts = {}) => {
                 persons += Object.keys(pmap).length;
             }
 
-            // 🌟 参与续期名单 = (代码原名单 ∪ 额外启用) − 停用
-            // 这样"原本不在名单里的人"也能在界面上开启后真正参与查询
-            if (loc.query && Array.isArray(loc.query.visitorIdNos)) {
-                if (!baseVisitorNos.has(locKey)) {
-                    baseVisitorNos.set(locKey, loc.query.visitorIdNos.slice());
-                }
-                const baseList = baseVisitorNos.get(locKey);
-                const merged = new Set([...baseList, ...extra]);
-                for (const id of off) merged.delete(id);
-                loc.query.visitorIdNos = [...merged];
-                toggled += (extra.size + off.size);
+            // 🌟 「是否查询」名单完全由库决定（FeEnabled，按 FeQueryOrder 保序）
+            //    代码里的 visitorIdNos 已清空，不再作为基底合并；FeDisabled 已废弃
+            //    默认关 = 不在 FeEnabled 里，界面上每个人的开关就是这条记录
+            if (loc.query) {
+                loc.query.visitorIdNos = qlist;
+                toggled += qlist.length;
             }
         } catch (e) {
             console.warn('   [ConfigStore] hydrate ' + locKey + ' 失败，保留代码配置：' + e.message);
@@ -286,6 +362,8 @@ module.exports = {
     saveBinding, removeBinding,
     savePerson,
     loadEnabled, loadDisabled, setPersonEnabled, savePersonOrder, removePerson, findReceptionist, getPerson,
+    loadQueryList, saveQueryList,
+    loadRenewList, setPersonRenew, saveRenewList,
     baseVisitorNos,
     getMeta, setMeta
 };

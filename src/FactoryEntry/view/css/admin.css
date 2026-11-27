@@ -108,7 +108,8 @@ h1 .sub { font-size: .78rem; font-weight: 400; color: #6b7280; }
     .adm-table td.nm { font-size: .95rem; }
     .adm-table td[data-label="由谁接"] { display: block; }
     .adm-table td[data-label="由谁接"]::before { display: block; margin-bottom: 4px; }
-    .adm-table td[data-label="参与续期"] { justify-content: flex-end; }
+    .adm-table td[data-label="是否查询"],
+.adm-table td[data-label="是否续期"] { justify-content: flex-end; }
     .adm-sel { max-width: none; width: 100%; }
 
     /* 弹层在手机上铺满 */
@@ -134,3 +135,66 @@ h1 .sub { font-size: .78rem; font-weight: 400; color: #6b7280; }
 /* 删除按钮 */
 .del-btn { cursor: pointer; opacity: .35; font-size: .95rem; }
 .del-btn:hover { opacity: 1; }
+
+/* ==========================================
+   加载态：骨架屏 + 顶部细进度条
+   内部工具每天开几十次，加载态要"安静"：
+   焦点只留一个（顶部进度条），骨架只做一道同步扫光，
+   内容到位一次性淡入，不做逐块上浮。
+   ========================================== */
+
+/* 顶部不确定进度条 */
+.adm-progress {
+    position: fixed; top: 0; left: 0; right: 0; height: 2px;
+    overflow: hidden; opacity: 0; z-index: 2005; pointer-events: none;
+    transition: opacity .18s ease;
+}
+.adm-progress.on { opacity: 1; }
+.adm-progress i {
+    display: block; height: 100%; width: 36%; border-radius: 0 2px 2px 0;
+    background: linear-gradient(90deg, rgba(59,130,246,.12), #3b82f6 55%, #93c5fd);
+    animation: admBar 1.25s cubic-bezier(.45,.05,.35,.95) infinite;
+}
+@keyframes admBar {
+    0%   { transform: translateX(-115%); }
+    100% { transform: translateX(315%); }
+}
+
+/* 骨架块：同周期同相位，看起来像一道光横过整页 */
+.sk {
+    position: relative; overflow: hidden;
+    background: #e6ebf2; border-radius: 8px;
+}
+.sk::after {
+    content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.72), transparent);
+    animation: admSweep 1.45s ease-in-out infinite;
+}
+@keyframes admSweep { 100% { transform: translateX(100%); } }
+
+.sk-card   { height: 100px; border-radius: 12px; }
+.sk-pill   { height: 43px; flex: 1; border-radius: 8px; }
+.sk-avatar { width: 30px; height: 30px; border-radius: 999px; flex: none; }
+.sk-cell   { height: 11px; border-radius: 6px; }
+.sk-switch { width: 36px; height: 19px; border-radius: 999px; }
+.sk-dot    { width: 16px !important; height: 16px !important; max-width: 16px !important; border-radius: 4px; margin: 0 auto; }
+
+/* 内容到位：一次性淡入 */
+.adm-fade { animation: admFade .24s ease-out both; }
+@keyframes admFade { from { opacity: 0; } to { opacity: 1; } }
+
+/* 错误态 */
+.adm-err-title { color: #dc2626; font-weight: 700; margin-bottom: 6px; }
+.adm-err-msg   { color: #6b7280; font-size: .82rem; margin-bottom: 12px; word-break: break-all; }
+
+/* 手机上表格是"卡片 + 标签行"布局，骨架条也要跟着变成整行宽，否则看起来是一堆碎点 */
+@media (max-width: 720px) {
+    .sk-cell { width: 100% !important; max-width: 150px; height: 10px; }
+    .sk-switch { margin: 0 0 0 auto !important; }
+    .sk-card { height: 107px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .adm-progress i, .sk::after { animation: none; }
+    .adm-fade { animation: none; }
+}

@@ -85,8 +85,10 @@ router.get('/api/overview', async (req, res) => {
 
             const binding = (loc.customReceptionists && typeof loc.customReceptionists === 'object') ? loc.customReceptionists : {};
             const recs = (loc.receptionists && typeof loc.receptionists === 'object') ? loc.receptionists : {};
+            // 「是否查询」= 是否在 FeEnabled 里（水合后就是 visitorIdNos，纯库驱动）
             const inList = new Set((loc.query && Array.isArray(loc.query.visitorIdNos)) ? loc.query.visitorIdNos : []);
-            const baseList = new Set(configStore.baseVisitorNos.get(locKey) || []);
+            // 「是否续期」= 是否在 FeRenew 里（查到了要不要真出单），与查询是两个独立开关
+            const renewSet = await configStore.loadRenewList(locKey);
 
             const people = [];
             for (const idBase64 of Object.keys(loc.personDb || {})) {
@@ -128,8 +130,10 @@ router.get('/api/overview', async (req, res) => {
                     assignedIds: uniq,
                     // 没有指定任何接待人 = 当前不会为他出单
                     unspecified: uniq.length === 0,
-                    enabled: inList.has(idBase64),
-                    inBase: baseList.has(idBase64)
+                    // 🌟 两个独立开关，默认都关
+                    queryEnabled: inList.has(idBase64),     // 查不查他的访客状态
+                    renewEnabled: renewSet.has(idBase64),   // 查到要到期了，给不给他出单
+                    enabled: inList.has(idBase64)           // 兼容旧字段
                 });
             }
 
@@ -143,8 +147,8 @@ router.get('/api/overview', async (req, res) => {
                     reason: r.visitReason || "",
                     threshold: r.renewThreshold,
                     days: r.renewDays,
-                    // 带人数 = 实际参与续期（开启）的人数，关掉的不算
-                    peopleCount: people.filter(p => p.assignedIds.includes(id) && p.enabled).length,
+                    // 带人数 = 实际会为他出单的人数（查询+续期都开、且挂了这个接待人）
+                    peopleCount: people.filter(p => p.assignedIds.includes(id) && p.queryEnabled && p.renewEnabled).length,
                     peopleTotal: people.filter(p => p.assignedIds.includes(id)).length
                 };
             });
@@ -166,25 +170,29 @@ router.get('/api/overview', async (req, res) => {
     }
 });
 
-// ---------- 开关：是否参与续期 ----------
+// ---------- 开关：是否查询（每个人独立，存 FeEnabled） ----------
 router.post('/api/toggle', express.json(), requirePwd, async (req, res) => {
     try {
         const loc = String((req.body && req.body.loc) || '');
         const idBase64 = String((req.body && req.body.idBase64) || '').trim();
         const enabled = !!(req.body && req.body.enabled);
+        // kind: query = 是否查询（默认，兼容旧调用）；renew = 是否续期
+        const kind = String((req.body && req.body.kind) || 'query');
 
         if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
         if (!idBase64) return res.status(400).json({ ok: false, msg: '缺少证件号' });
+        if (kind !== 'query' && kind !== 'renew') return res.status(400).json({ ok: false, msg: 'kind 只能是 query 或 renew' });
 
-        const baseList = configStore.baseVisitorNos.get(loc) || [];
-        const inBase = baseList.includes(idBase64);
-
-        await configStore.setPersonEnabled(loc, idBase64, enabled, inBase);
+        if (kind === 'renew') {
+            await configStore.setPersonRenew(loc, idBase64, enabled);
+        } else {
+            await configStore.setPersonEnabled(loc, idBase64, enabled);
+        }
         await hydrateNow(true);
 
-        // 🌟 开启时可选：立刻生成「今天」的申请，避免自动续期把他当成"无记录"触发追赶
+        // 🌟 只有「开启查询」时才考虑开今日单；续期开关绝不触发任何发包
         let today = { submitted: false, reason: '未勾选' };
-        if (enabled && req.body && req.body.openToday) {
+        if (kind === 'query' && enabled && req.body && req.body.openToday) {
             try {
                 const cfg = LOC_CONFIGS[loc];
                 const ts = todayStartTs();
@@ -202,7 +210,7 @@ router.post('/api/toggle', express.json(), requirePwd, async (req, res) => {
             }
         }
 
-        res.json({ ok: true, loc, idBase64, enabled, today });
+        res.json({ ok: true, loc, idBase64, kind, enabled, today });
     } catch (e) {
         console.error("   [配置管理] 切换失败：" + e.message);
         res.status(500).json({ ok: false, msg: e.message });

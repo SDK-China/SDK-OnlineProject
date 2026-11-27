@@ -34,6 +34,8 @@
     </div>
 </div>
 
+<div class="adm-progress" id="admProgress"><i></i></div>
+
 <div class="container pb-5" id="mainWrap" style="display:none">
     <h1>配置管理 <span class="sub" id="loadingBar"></span></h1>
 
@@ -117,7 +119,39 @@ function tip(msg,bad){
     m.textContent=msg; t.className='toast align-items-center border-0 '+(bad?'text-bg-danger':'text-bg-dark');
     bootstrap.Toast.getOrCreateInstance(t,{delay:2000}).show();
 }
-function busy(s){document.getElementById('loadingBar').textContent=s||'';}
+function chrome(on){document.getElementById('admProgress').classList.toggle('on',!!on);}
+function busy(s){chrome(!!s);document.getElementById('loadingBar').textContent='';}
+
+// 骨架表头与真实表头完全一致：加载完成后表头不动，只有数据行从骨架变成内容
+const SK_HEAD_REC='<thead><tr><th>接待人</th><th class="hide-sm">工号</th><th class="hide-sm">部门</th><th>续期规则</th><th>事由</th><th>带人</th><th class="text-center">操作</th></tr></thead><tbody>';
+const SK_HEAD_PPL='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th><th class="text-center">是否查询</th><th class="text-center">是否续期</th><th class="text-center">操作</th></tr></thead><tbody>';
+
+// 骨架行：列宽与真实列对应，行高对齐真实行，避免内容到位时跳动
+function skRows(n,cells){
+    const w=['20%','14%','16%','9%','9%','9%','9%'];
+    return Array.from({length:n}).map(()=>'<tr>'
+        +Array.from({length:cells}).map((_,i)=>{
+            if(i===0) return '<td><div style="display:flex;align-items:center;gap:10px">'
+                +'<div class="sk sk-avatar"></div><div class="sk sk-cell" style="width:62px"></div></div></td>';
+            if(i===cells-1) return '<td><div class="sk sk-cell sk-dot"></div></td>';
+            if(cells===6&&(i===3||i===4)) return '<td><div class="sk sk-switch" style="margin:0 auto"></div></td>';
+            return '<td><div class="sk sk-cell" style="width:'+(w[i]||'10%')+'"></div></td>';
+        }).join('')+'</tr>').join('');
+}
+
+function showSkeleton(){
+    chrome(true);
+    document.getElementById('loadingBar').textContent='';
+    document.getElementById('pcount').textContent='';
+    // 真实卡片是「每个厂区 + 合计」，当前 2 厂区 → 3 张；数量对齐才不会跳动
+    const nCard=DATA?Object.keys(DATA).length+1:3;
+    document.getElementById('stats').innerHTML=Array.from({length:nCard})
+        .map(()=>'<div class="col-6 col-md-3"><div class="sk sk-card"></div></div>').join('');
+    document.getElementById('tabs').innerHTML='<div class="sk sk-pill"></div><div class="sk sk-pill"></div>';
+    // 行数给够，让容器被自己的 max-height 截住 —— 这样骨架高度 = 真实高度，不跳动
+    document.getElementById('recTable').innerHTML=SK_HEAD_REC+skRows(6,7)+'</tbody>';
+    document.getElementById('peopleTable').innerHTML=SK_HEAD_PPL+skRows(20,6)+'</tbody>';
+}
 
 async function api(url,body){
     const payload = body ? { pwd: ADMIN_PWD, ...body } : undefined;
@@ -128,14 +162,24 @@ async function api(url,body){
 }
 
 async function load(){
-    busy('加载中…');
+    showSkeleton();
     try{
         const j=await api('/FactoryEntry/Admin/api/overview');
         DATA=j.locs; CUR=(CUR&&DATA[CUR])?CUR:Object.keys(DATA)[0];
         renderAll();
+        const w=document.getElementById('mainWrap');
+        w.classList.remove('adm-fade'); void w.offsetWidth; w.classList.add('adm-fade');
     }catch(e){
-        document.getElementById('stats').innerHTML='<div class="col-12"><div class="stat-panel text-danger">加载失败：'+esc(e.message)+'</div></div>';
-    }finally{ busy(''); }
+        // 错误也是一个设计时刻：说清发生了什么，并给一条出路
+        document.getElementById('stats').innerHTML='<div class="col-12"><div class="stat-panel">'
+            +'<div class="adm-err-title">没能读到配置</div>'
+            +'<div class="adm-err-msg">'+esc(e.message)+'</div>'
+            +'<button class="btn btn-sm btn-primary" onclick="load()">重试</button></div></div>';
+        document.getElementById('tabs').innerHTML='';
+        document.getElementById('recTable').innerHTML='';
+        document.getElementById('peopleTable').innerHTML='';
+        document.getElementById('pcount').textContent='';
+    }finally{ chrome(false); }
 }
 
 function renderAll(){renderStats();renderTabs();renderRec();renderPeople();}
@@ -143,13 +187,14 @@ function renderAll(){renderStats();renderTabs();renderRec();renderPeople();}
 function renderStats(){
     document.getElementById('stats').innerHTML=Object.keys(DATA).map(k=>{
         const d=DATA[k];
-        const on=d.people.filter(p=>p.enabled).length;
+        const on=d.people.filter(p=>p.queryEnabled).length;
+        const onRenew=d.people.filter(p=>p.renewEnabled).length;
         const multi=d.people.filter(p=>p.assigned.length>1).length;
         const none=d.people.filter(p=>p.assigned.length===0).length;
         return '<div class="col-6 col-md-3"><div class="stat-panel">'
             +'<div class="k">'+esc(d.title)+'</div>'
             +'<div class="v">'+d.people.length+'<small> 人</small></div>'
-            +'<div class="m">参与续期 <b style="color:#059669">'+on+'</b> · 已关 <b style="color:#dc2626">'+(d.people.length-on)+'</b>'
+            +'<div class="m">查询 <b style="color:#059669">'+on+'</b>/'+d.people.length+' · 续期 <b style="color:#2563eb">'+onRenew+'</b>'
             +(multi?' · 多人接 '+multi:'')
             +(none?' · <b style="color:#dc2626">无人接 '+none+'</b>':'')
             +'</div></div></div>';
@@ -186,21 +231,24 @@ function renderPeople(){
     const d=DATA[CUR], kw=KW.trim().toLowerCase();
     const list=d.people.filter(p=>!kw||[p.name,p.idNo,p.receptionistName].join(' ').toLowerCase().includes(kw));
     document.getElementById('pcount').textContent='共 '+d.people.length+' 人'+(kw?'，匹配 '+list.length:'');
-    let h='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th><th class="text-center">参与续期</th><th class="text-center">操作</th></tr></thead><tbody>';
+    let h='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th><th class="text-center">是否查询</th><th class="text-center">是否续期</th><th class="text-center">操作</th></tr></thead><tbody>';
     if(!list.length){h+='<tr><td colspan="6" class="adm-empty">没有匹配的人</td></tr>';}
     list.forEach(p=>{
         const chips = p.assigned.length
             ? p.assigned.map(a=>'<span class="pill '+(a.known?'pill-blue':'pill-amber')+' mr-1" title="事由：'+esc(a.reason||'')+' | 规则 ≤'+a.threshold+'天续'+a.days+'天">'
                 +esc(a.name)+'<span class="chip-x" onclick="removeRec(\''+p.idBase64+'\',\''+esc(a.id)+'\')" title="取消这个接待人">×</span></span>').join(' ')
             : '<span class="pill pill-red">还没人接</span>';
-        h+='<tr class="'+(p.enabled?'':'off')+'">'
+        h+='<tr class="'+(p.queryEnabled?'':'off')+'">'
           +'<td class="nm" data-label="姓名">'+esc(p.name||'(未命名)')+'</td>'
           +'<td class="mono hide-sm" data-label="证件号">'+esc(maskId(p.idNo))+'</td>'
           +'<td style="max-width:420px" data-label="由谁接">'+chips
           +' <span class="add-rec" onclick="addRec(\''+p.idBase64+'\')">+ 加人接</span></td>'
-          +'<td class="text-center" data-label="参与续期"><div class="form-check form-switch d-inline-block m-0">'
-          +'<input class="form-check-input" type="checkbox" role="switch"'+(p.enabled?' checked':'')
-          +' onchange="togglePerson(\''+p.idBase64+'\',this)"></div></td>'
+          +'<td class="text-center" data-label="是否查询"><div class="form-check form-switch d-inline-block m-0">'
+          +'<input class="form-check-input" type="checkbox" role="switch"'+(p.queryEnabled?' checked':'')
+          +' onchange="togglePerson(\''+p.idBase64+'\',this,\'query\')"></div></td>'
+          +'<td class="text-center" data-label="是否续期"><div class="form-check form-switch d-inline-block m-0">'
+          +'<input class="form-check-input" type="checkbox" role="switch"'+(p.renewEnabled?' checked':'')
+          +' onchange="togglePerson(\''+p.idBase64+'\',this,\'renew\')"></div></td>'
           +'<td class="text-center" data-label="操作"><span class="del-btn" title="删除这个人" onclick="deletePerson(\''+p.idBase64+'\')">🗑</span></td>'
           +'</tr>';
     });
@@ -220,24 +268,31 @@ function openDlg(title,bodyHtml,onOk){
 function closeDlg(){ bootstrap.Modal.getOrCreateInstance(document.getElementById('dlg')).hide(); }
 
 // ---------- 操作 ----------
-async function togglePerson(idBase64,el){
+async function togglePerson(idBase64,el,kind){
+    kind = kind || 'query';
+    const isRenew = kind === 'renew';
     const p=curPerson(idBase64);
     const nm = p ? p.name : '该员工';
     var openToday = false;
 
     if(el.checked){
-        if(!confirm('✅ 开启「'+nm+'」的参与续期？\n\n开启后，下一次自动续期会把他/她算进去。')) { el.checked=false; return; }
-        // 关键：新人没有历史记录，自动续期会走"追赶"逻辑；先开今天的单最稳
-        openToday = confirm('是否同时生成「今天」的入厂申请？\n\n⚠️ 这会真实提交一张访客单。\n\n'
-            + '「确定」= 现在就开今天的单（推荐：避免自动续期把新人当成"无记录"而触发追赶）\n'
-            + '「取消」= 不开，交给下次自动续期处理');
+        if(isRenew){
+            if(!confirm('✅ 开启「'+nm+'」的续期？\n\n开启后，查到他要到期了就会自动出单。')) { el.checked=false; return; }
+        }else{
+            // 开启查询只改开关状态，不问也不开今日单（openToday 恒为 false）
+            if(!confirm('✅ 开启「'+nm+'」的查询？\n\n开启后，系统会去查他/她的访客状态，到期才会自动续期。')) { el.checked=false; return; }
+        }
     }else{
-        if(!confirm('⛔ 关闭「'+nm+'」的参与续期？\n\n关闭后，下一次自动续期不再包含他/她（已有单据不受影响）。')) { el.checked=true; return; }
+        if(isRenew){
+            if(!confirm('⛔ 关闭「'+nm+'」的续期？\n\n关闭后，只查状态、不自动出单（已有单据不受影响）。')) { el.checked=true; return; }
+        }else{
+            if(!confirm('⛔ 关闭「'+nm+'」的查询？\n\n关闭后，不会再查他/她，也就不会自动续期（已有单据不受影响）。')) { el.checked=true; return; }
+        }
     }
 
     try{
-        const j = await api('/FactoryEntry/Admin/api/toggle',{loc:CUR,idBase64,enabled:el.checked,openToday:openToday});
-        var m = el.checked ? '已开启' : '已关闭';
+        const j = await api('/FactoryEntry/Admin/api/toggle',{loc:CUR,idBase64,enabled:el.checked,kind:kind,openToday:openToday});
+        var m = (isRenew ? '续期' : '查询') + (el.checked ? '已开启' : '已关闭');
         if(j.today && j.today.submitted){
             m += ' · 今日开单(' + (j.today.date||'') + ')：' + (j.today.success ? '✅ 已提交' : '❌ ' + j.today.msg);
         }

@@ -73,13 +73,18 @@ const buildOperatorMeta = (req) => {
 // 参与续期开关（配置管理页写入 Redis Set，不设过期时间）
 // 读取失败时返回空集合 —— 等价于"全部启用"，行为与改动前一致
 // ==========================================
-const DISABLED_KEY = 'FeDisabled:Persons';
-const loadDisabledIds = async () => {
+// 「查询了但不续期」的人 = 查询名单 − 续期名单
+// 仍然交给 calculatePlan 现有的 disabledIds 机制过滤，calculatePlan 本身一行不改
+const loadDisabledIds = async (loc) => {
     try {
-        const arr = await redis.smembers(DISABLED_KEY);
-        return new Set(Array.isArray(arr) ? arr : []);
+        if (!loc) return new Set();
+        const [queryIds, renewIds] = await Promise.all([
+            configStore.loadQueryList(loc),
+            configStore.loadRenewList(loc)
+        ]);
+        return new Set(queryIds.filter(id => !renewIds.has(id)));
     } catch (e) {
-        console.warn("   [开关] 读取停用名单失败，按全部启用处理：" + e.message);
+        console.warn("   [开关] 读取续期名单失败，按全部续期处理：" + e.message);
         return new Set();
     }
 };
@@ -245,7 +250,7 @@ router.get('/debug-content', async (req, res) => {
         await configStore.hydrate(LOC_CONFIGS);
         const { statusMap: realStatusMap, stats } = await getAllStatuses(locConfig.query);
         const safetyCheck = checkSafeToRun(stats);
-        const disabledIds = await loadDisabledIds();
+        const disabledIds = await loadDisabledIds(loc);
         const realPlan = calculatePlan(realStatusMap, locConfig, { disabledIds });
         const pendingPlan = calculatePendingPlan(realStatusMap, locConfig, { disabledIds });
         const simulatedStatusMap = {};
@@ -426,7 +431,7 @@ router.get('/auto-renew', async (req, res) => {
                 continue;
             }
 
-            const disabledIds = await loadDisabledIds();
+            const disabledIds = await loadDisabledIds(loc);
             if (disabledIds.size) {
                 log(`🚫 [${loc}] 配置管理中已停用 ${disabledIds.size} 人，本次跳过`);
             }
