@@ -460,7 +460,8 @@ router.post('/save', express.json(), async (req, res) => {
         const payload = body.payload || {};
         const recIdRaw = String(body.receptionistId || '').trim();
         const enable = body.enable !== false;
-        const openToday = body.openToday !== false;
+        // ⛔ 默认不开今天的单：只有显式传 openToday === true 才开
+        const openToday = body.openToday === true;
 
         if (!recIdRaw) return res.status(400).json({ ok: false, msg: '请指定接待人工号（每个人必须有接待人）' });
 

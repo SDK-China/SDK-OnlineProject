@@ -34,6 +34,33 @@ const todayStartTs = () => {
     return d.getTime() - 28800000;
 };
 
+// 'YYYY-MM-DD'（北京时间）→ 当天零点时间戳。非法日期（2026-02-30 这种）返回 NaN
+const dateToStartTs = (dateStr) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''))) return NaN;
+    const ts = Date.parse(dateStr + 'T00:00:00+08:00');
+    if (!Number.isFinite(ts)) return NaN;
+    // 回读比对：Date.parse 会把 2026-02-30 悄悄挪成 3 月 2 日，必须拦住
+    if (new Date(ts + 28800000).toISOString().slice(0, 10) !== dateStr) return NaN;
+    return ts;
+};
+const tsToDate = (ts) => new Date(ts + 28800000).toISOString().slice(0, 10);
+// 开单日期允许范围：今天 ~ 今天+30 天
+const OPEN_MAX_DAYS = 30;
+
+// 统一的开单日期校验：返回 null 表示通过，否则返回 { status, msg }
+const checkOpenDate = (raw) => {
+    const openDate = String(raw || '').trim();
+    if (!openDate) return { status: 400, msg: '开启自动续期必须先选一天开单，请选择日期' };
+    const ts = dateToStartTs(openDate);
+    if (!Number.isFinite(ts)) return { status: 400, msg: '日期不合法：' + openDate };
+    const todayTs = todayStartTs();
+    if (ts < todayTs) return { status: 400, msg: '只能选今天或之后的日期（今天 ' + tsToDate(todayTs) + '）' };
+    if (ts > todayTs + OPEN_MAX_DAYS * 86400000) {
+        return { status: 400, msg: '日期最多选到今天之后 ' + OPEN_MAX_DAYS + ' 天（最晚 ' + tsToDate(todayTs + OPEN_MAX_DAYS * 86400000) + '）' };
+    }
+    return null;
+};
+
 // 取某人用于生成单的接待人配置
 const resolveConf = (loc, idBase64) => {
     const cfg = LOC_CONFIGS[loc];
@@ -56,6 +83,22 @@ const resolveConf = (loc, idBase64) => {
 const pickField = (fields, matcher) => {
     const f = (fields || []).find(x => matcher(String(x.label || '')));
     return f && f.fieldData && f.fieldData.value !== undefined ? String(f.fieldData.value) : "";
+};
+
+// 🔐 查看人员档案的二次密码：与「删除日志」同一个（521520）
+//    和页面登录密码（ADMIN_PWD）是两码事，查看档案必须单独再验一次
+const INFO_PWD = '521520';
+
+// 附件地址补全：相对路径按域名规则补成完整地址
+//   /o/xxx  → 宜搭主站；其他（dingplus 等）→ 文件服务
+const O_HOST = 'https://iw68lh.aliwork.com';
+const FILE_HOST = 'https://dingtalk.avaryholding.com:8443';
+const fullUrl = (u) => {
+    const s = String(u || '');
+    if (!s) return '';
+    if (/^https?:/i.test(s)) return s;
+    const host = s.startsWith('/o/') ? O_HOST : FILE_HOST;
+    return host + (s.startsWith('/') ? s : '/' + s);
 };
 
 // 读操作走缓存；写操作后 force
@@ -85,9 +128,10 @@ router.get('/api/overview', async (req, res) => {
 
             const binding = (loc.customReceptionists && typeof loc.customReceptionists === 'object') ? loc.customReceptionists : {};
             const recs = (loc.receptionists && typeof loc.receptionists === 'object') ? loc.receptionists : {};
-            // 「是否查询」= 是否在 FeEnabled 里（水合后就是 visitorIdNos，纯库驱动）
-            const inList = new Set((loc.query && Array.isArray(loc.query.visitorIdNos)) ? loc.query.visitorIdNos : []);
-            // 「是否续期」= 是否在 FeRenew 里（查到了要不要真出单），与查询是两个独立开关
+            // 🌟 两个完全独立的开关：
+            //    queryEnabled = 访客通查询名单（FeVq）：这个人出现在访客通查询页面上
+            //    renewEnabled = 自动续期名单（FeRenew）：到期了自动给他出单
+            const vqSet = new Set(await configStore.loadVqList(locKey));
             const renewSet = await configStore.loadRenewList(locKey);
 
             const people = [];
@@ -131,9 +175,9 @@ router.get('/api/overview', async (req, res) => {
                     // 没有指定任何接待人 = 当前不会为他出单
                     unspecified: uniq.length === 0,
                     // 🌟 两个独立开关，默认都关
-                    queryEnabled: inList.has(idBase64),     // 查不查他的访客状态
-                    renewEnabled: renewSet.has(idBase64),   // 查到要到期了，给不给他出单
-                    enabled: inList.has(idBase64)           // 兼容旧字段
+                    queryEnabled: vqSet.has(idBase64),      // 访客通查询页里显示他
+                    renewEnabled: renewSet.has(idBase64),   // 到期自动给他出单
+                    enabled: vqSet.has(idBase64)            // 兼容旧字段
                 });
             }
 
@@ -147,8 +191,8 @@ router.get('/api/overview', async (req, res) => {
                     reason: r.visitReason || "",
                     threshold: r.renewThreshold,
                     days: r.renewDays,
-                    // 带人数 = 实际会为他出单的人数（查询+续期都开、且挂了这个接待人）
-                    peopleCount: people.filter(p => p.assignedIds.includes(id) && p.queryEnabled && p.renewEnabled).length,
+                    // 带人数 = 实际会为他出单的人数（只看自动续期开关，访客通查询与出单无关）
+                    peopleCount: people.filter(p => p.assignedIds.includes(id) && p.renewEnabled).length,
                     peopleTotal: people.filter(p => p.assignedIds.includes(id)).length
                 };
             });
@@ -170,49 +214,146 @@ router.get('/api/overview', async (req, res) => {
     }
 });
 
-// ---------- 开关：是否查询（每个人独立，存 FeEnabled） ----------
+// ==========================================
+// 开启自动续期 = 必须先开单
+// 分组规则与自动续期完全一致：[目标日期 + 接待人] 一个包
+//   → 同一接待人的几个人拼在同一张单里；不同接待人分开开单
+// ==========================================
+const openOrdersFor = async (loc, ids, openDate) => {
+    const cfg = LOC_CONFIGS[loc];
+    const ts = dateToStartTs(openDate);
+
+    await hydrateNow(false);   // 确保接待人绑定是最新的
+
+    // 1) 按接待人分组
+    const groups = new Map();
+    for (const idBase64 of ids) {
+        const conf = resolveConf(loc, idBase64);
+        const recId = (conf && conf.receptionistId) ? conf.receptionistId : '__NORMAL__';
+        if (!groups.has(recId)) {
+            const info = (cfg.receptionists || {})[recId] || {};
+            groups.set(recId, {
+                recId,
+                recName: conf ? (conf.receptionistName || recId) : (info.receptionistName || '常规大部队'),
+                conf,
+                ids: []
+            });
+        }
+        groups.get(recId).ids.push(idBase64);
+    }
+
+    const nameOf = (idBase64) => {
+        const f = (cfg.personDb[idBase64] || []).find(x => x.label === '姓名');
+        return f && f.fieldData ? String(f.fieldData.value) : idBase64;
+    };
+
+    // 2) 逐组发包（顺序提交，别同时打宜搭）
+    const results = [];
+    for (const g of groups.values()) {
+        const names = g.ids.map(nameOf);
+        const one = { recId: g.recId, recName: g.recName, count: g.ids.length, names, success: false, msg: '' };
+        try {
+            const { fullPostBody } = cfg.buildPayload(g.ids, ts, cfg, g.conf);
+            const r = await feSvc.submitApplication({
+                targetDate: openDate,
+                people: names.join('、'),
+                encodedBody: fullPostBody
+            }, cfg);
+            one.success = !!(r && r.success !== false);
+            one.msg = (r && r.msg) || (one.success ? '已提交' : '提交被拒绝');
+        } catch (e) {
+            one.success = false;
+            one.msg = e.message;
+        }
+        // 这一单开成了，这组人才算开启续期
+        if (one.success) {
+            for (const idBase64 of g.ids) await configStore.setPersonRenew(loc, idBase64, true);
+        }
+        console.log("   [配置管理] 开单 " + loc + " / 接待人 " + g.recName + " / " + names.join('、')
+            + " → " + openDate + " : " + (one.success ? '成功' : '失败 ' + one.msg));
+        results.push(one);
+    }
+
+    await hydrateNow(true);
+    const successCount = results.filter(r => r.success).length;
+    const failCount = results.length - successCount;
+    return { groups: results, successCount, failCount };
+};
+
+// ---------- 开关 ----------
+// kind=query → 访客通查询名单（FeVq），只改名单，永不发包
+// kind=renew → 自动续期名单（FeRenew）
+//   ⛔ 开启续期必须同时开一单：必须带 openDate，开单成功才写入名单
+//   关闭续期不发包
 router.post('/api/toggle', express.json(), requirePwd, async (req, res) => {
     try {
         const loc = String((req.body && req.body.loc) || '');
         const idBase64 = String((req.body && req.body.idBase64) || '').trim();
         const enabled = !!(req.body && req.body.enabled);
-        // kind: query = 是否查询（默认，兼容旧调用）；renew = 是否续期
         const kind = String((req.body && req.body.kind) || 'query');
 
         if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
         if (!idBase64) return res.status(400).json({ ok: false, msg: '缺少证件号' });
         if (kind !== 'query' && kind !== 'renew') return res.status(400).json({ ok: false, msg: 'kind 只能是 query 或 renew' });
 
+        // ===== 开启自动续期：必须先开一单，开不成就不让开 =====
+        if (kind === 'renew' && enabled) {
+            const bad = checkOpenDate(req.body && req.body.openDate);
+            if (bad) return res.status(bad.status).json({ ok: false, code: 'BAD_OPEN_DATE', msg: bad.msg });
+
+            const out = await openOrdersFor(loc, [idBase64], String(req.body.openDate).trim());
+            if (!out.successCount) {
+                return res.json({ ok: false, code: 'OPEN_FAILED', msg: '开单失败，未开启自动续期：' + (out.groups[0] && out.groups[0].msg) });
+            }
+            return res.json({ ok: true, loc, idBase64, kind, enabled: true, openDate: String(req.body.openDate).trim(), groups: out.groups });
+        }
+
+        // ===== 其余情况：只改名单，不发任何包 =====
         if (kind === 'renew') {
-            await configStore.setPersonRenew(loc, idBase64, enabled);
+            await configStore.setPersonRenew(loc, idBase64, false);   // 关闭自动续期
         } else {
-            await configStore.setPersonEnabled(loc, idBase64, enabled);
+            await configStore.setPersonVq(loc, idBase64, enabled);    // 访客通查询名单
         }
         await hydrateNow(true);
-
-        // 🌟 只有「开启查询」时才考虑开今日单；续期开关绝不触发任何发包
-        let today = { submitted: false, reason: '未勾选' };
-        if (kind === 'query' && enabled && req.body && req.body.openToday) {
-            try {
-                const cfg = LOC_CONFIGS[loc];
-                const ts = todayStartTs();
-                const conf = resolveConf(loc, idBase64);
-                const { fullPostBody } = cfg.buildPayload([idBase64], ts, cfg, conf);
-                const dateStr = new Date(ts + 28800000).toISOString().slice(0, 10);
-                const nameField = (cfg.personDb[idBase64] || []).find(x => x.label === '姓名');
-                const nm = nameField && nameField.fieldData ? String(nameField.fieldData.value) : idBase64;
-                const r = await feSvc.submitApplication({ targetDate: dateStr, people: nm, encodedBody: fullPostBody }, cfg);
-                today = { submitted: true, date: dateStr, success: !!(r && r.success), msg: (r && r.msg) || '已提交' };
-                console.log("   [配置管理] 开启并开今日单 " + loc + "/" + nm + " → " + (today.success ? '成功' : today.msg));
-            } catch (e) {
-                today = { submitted: true, success: false, msg: e.message };
-                console.error("   [配置管理] 今日开单失败：" + e.message);
-            }
-        }
-
-        res.json({ ok: true, loc, idBase64, kind, enabled, today });
+        res.json({ ok: true, loc, idBase64, kind, enabled });
     } catch (e) {
         console.error("   [配置管理] 切换失败：" + e.message);
+        res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+// ---------- 批量：几个人一起开单并开启续期 ----------
+// 入参：{ pwd, loc, idBase64s: [...], openDate }
+router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => {
+    try {
+        const loc = String((req.body && req.body.loc) || '');
+        const raw = Array.isArray(req.body && req.body.idBase64s) ? req.body.idBase64s : [];
+        const ids = [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
+
+        if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
+        if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开启的人' });
+        if (ids.length > 60) return res.status(400).json({ ok: false, msg: '一次最多 60 人' });
+        const missing = ids.filter(id => !LOC_CONFIGS[loc].personDb[id]);
+        if (missing.length) return res.status(404).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
+
+        const bad = checkOpenDate(req.body && req.body.openDate);
+        if (bad) return res.status(bad.status).json({ ok: false, code: 'BAD_OPEN_DATE', msg: bad.msg });
+        const openDate = String(req.body.openDate).trim();
+
+        const out = await openOrdersFor(loc, ids, openDate);
+        const allFail = out.successCount === 0;
+        res.json({
+            ok: !allFail,
+            loc,
+            openDate,
+            total: ids.length,
+            successCount: out.successCount,
+            failCount: out.failCount,
+            groups: out.groups,
+            msg: allFail ? '全部开单失败，没有开启任何人' : (out.failCount ? '部分成功' : '全部成功')
+        });
+    } catch (e) {
+        console.error("   [配置管理] 批量开单失败：" + e.message);
         res.status(500).json({ ok: false, msg: e.message });
     }
 });
@@ -258,6 +399,117 @@ router.post('/api/person', express.json(), requirePwd, async (req, res) => {
         res.json({ ok: true, loc, idBase64, data: next });
     } catch (e) {
         console.error("   [配置管理] 更新人员失败：" + e.message);
+        res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+// ---------- 查看某人的完整档案（要密码，纯读，不写任何数据） ----------
+// 入参：{ pwd: 页面登录密码, pwdInfo: 查看密码(521520), loc, idBase64 }
+router.post('/api/person/info', express.json(), requirePwd, async (req, res) => {
+    try {
+        const pwdInfo = String((req.body && req.body.pwdInfo) || '');
+        if (pwdInfo !== INFO_PWD) {
+            return res.status(401).json({ ok: false, code: 'BAD_INFO_PWD', msg: '密码错误，看不了档案' });
+        }
+
+        const locKey = String((req.body && req.body.loc) || '');
+        const idBase64 = String((req.body && req.body.idBase64) || '').trim();
+        const cfg = LOC_CONFIGS[locKey];
+        if (!cfg) return res.status(400).json({ ok: false, msg: '厂区不存在' });
+        if (!idBase64) return res.status(400).json({ ok: false, msg: '缺少证件号' });
+
+        await hydrateNow(false);
+        const fields = (cfg.personDb || {})[idBase64];
+        if (!Array.isArray(fields)) return res.status(404).json({ ok: false, msg: '人员不存在' });
+
+        // 这个人到底是"库里的"还是"代码里的"——直接查一次单人键最准
+        const fromDb = !!(await configStore.getPerson(locKey, idBase64));
+
+        const pick = (m) => {
+            const f = fields.find(x => m(String(x.label || '')));
+            return f && f.fieldData && f.fieldData.value !== undefined ? String(f.fieldData.value) : '';
+        };
+        const fileList = (v) => (Array.isArray(v) ? v : []).map(it => {
+            const vv = (it && typeof it === 'object') ? it : {};
+            return {
+                name: String(vv.name || vv.fileName || '未命名'),
+                href: fullUrl(vv.url || vv.downloadUrl || vv.imgURL || ''),
+                preview: fullUrl(vv.previewUrl || vv.imgURL || vv.url || '')
+            };
+        }).filter(x => x.href || x.preview);
+        // 标签按「包含」匹配，别写死等号：两厂区的写法不完全一样
+        // （例：鹏鼎写「身份证照片」，礼鼎写「证件照片」）
+        const filesOf = (m) => {
+            const f = fields.find(x => m(String(x.label || '')));
+            return f && f.fieldData && Array.isArray(f.fieldData.value) ? fileList(f.fieldData.value) : [];
+        };
+
+        // 逐字段可读视图，顺序与报文里的人员表格完全一致
+        const view = fields.map(x => {
+            const v = x.fieldData && x.fieldData.value;
+            const isArr = Array.isArray(v);
+            let shown;
+            if (isArr) shown = '[' + v.length + ' 个文件]';
+            else if (v === undefined || v === null) shown = '';
+            else shown = String(v);
+            return {
+                label: String(x.label || '(无标签)'),
+                component: String(x.componentName || ''),
+                value: shown.length > 200 ? shown.slice(0, 200) + '…' : shown,
+                files: isArr ? fileList(v) : []
+            };
+        });
+
+        // 由谁接（与总览同一套算法）
+        const bind = (cfg.customReceptionists || {})[idBase64] || null;
+        const assignedIds = [];
+        if (bind) {
+            if (bind.receptionistId) assignedIds.push(bind.receptionistId);
+            if (Array.isArray(bind.receptionists)) assignedIds.push(...bind.receptionists);
+            if (Array.isArray(bind.receptionistIds)) assignedIds.push(...bind.receptionistIds);
+            if (bind.keepNormal !== false && cfg.normalReceptionistId) assignedIds.push(cfg.normalReceptionistId);
+        }
+        const recs = cfg.receptionists || {};
+        const assigned = [...new Set(assignedIds.filter(Boolean))].map(rid => {
+            const r = recs[rid] || {};
+            return {
+                id: rid,
+                name: r.receptionistName || rid,
+                dept: r.receptionDepartment || '',
+                phone: r.receptionistPhone || '',
+                reason: r.visitReason || '',
+                threshold: (r.renewThreshold !== undefined && r.renewThreshold !== null) ? r.renewThreshold : cfg.renewThreshold,
+                days: (r.renewDays !== undefined && r.renewDays !== null) ? r.renewDays : cfg.renewDays
+            };
+        });
+
+        const vqSet = new Set(await configStore.loadVqList(locKey));
+        const renewSet = await configStore.loadRenewList(locKey);
+
+        res.json({
+            ok: true,
+            loc: locKey,
+            locTitle: cfg.title || locKey,
+            idBase64,
+            name: pick(l => l === '姓名'),
+            idType: pick(l => l.includes('有效身份证件')),
+            idNo: pick(l => l.includes('证件号码')),
+            phone: pick(l => l === '联系方式'),
+            areaCode: pick(l => l === '区号'),
+            queryEnabled: vqSet.has(idBase64),
+            renewEnabled: renewSet.has(idBase64),
+            assigned,
+            files: {
+                photo: filesOf(l => l.includes('免冠照片')),
+                idCard: filesOf(l => l.includes('证件照片') || l.includes('身份证照片')),
+                social: filesOf(l => l.includes('社保') || l.includes('在职证明')),
+                other: filesOf(l => l.includes('其他附件'))
+            },
+            fields: view,
+            fromDb
+        });
+    } catch (e) {
+        console.error("   [配置管理] 查档案失败：" + e.message);
         res.status(500).json({ ok: false, msg: e.message });
     }
 });

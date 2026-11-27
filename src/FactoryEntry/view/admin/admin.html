@@ -48,6 +48,13 @@
         <span class="text-muted" style="font-size:.78rem">改完立即入库，下一次自动续期生效</span>
     </div>
 
+    <div class="bulk" id="bulk" style="display:none">
+        <span class="bulk-n" id="bulkN">已选 0 人</span>
+        <button class="btn btn-sm btn-light" onclick="pickAllVisible()">全选当前列表</button>
+        <button class="btn btn-sm btn-light" onclick="clearPick()">清空</button>
+        <button class="btn btn-sm btn-primary" onclick="openBatchRenew()">选日期开单并开启续期</button>
+    </div>
+
     <div class="panel">
         <div class="panel-head">接待人 <span class="sub">规则和事由写在这里，组内共用</span></div>
         <div class="panel-body adm-scroll-sm">
@@ -72,6 +79,34 @@
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">取消</button>
                 <button type="button" class="btn btn-primary btn-sm" id="dlgOk">保存</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="renewDlg" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius:12px; overflow:hidden">
+            <div class="modal-header py-2"><h6 class="modal-title" id="renewTitle">开启自动续期</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body" id="renewBody"></div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-light btn-sm" id="renewCancel" data-bs-dismiss="modal">取消（不开）</button>
+                <button type="button" class="btn btn-primary btn-sm" id="renewOk">开单并开启</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="infoDlg" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+        <div class="modal-content" style="border-radius:12px; overflow:hidden">
+            <div class="modal-header py-2"><h6 class="modal-title" id="infoTitle"></h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body" id="infoBody"></div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">关闭</button>
+                <button type="button" class="btn btn-primary btn-sm" id="infoOk">查看</button>
             </div>
         </div>
     </div>
@@ -124,7 +159,7 @@ function busy(s){chrome(!!s);document.getElementById('loadingBar').textContent='
 
 // 骨架表头与真实表头完全一致：加载完成后表头不动，只有数据行从骨架变成内容
 const SK_HEAD_REC='<thead><tr><th>接待人</th><th class="hide-sm">工号</th><th class="hide-sm">部门</th><th>续期规则</th><th>事由</th><th>带人</th><th class="text-center">操作</th></tr></thead><tbody>';
-const SK_HEAD_PPL='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th><th class="text-center">是否查询</th><th class="text-center">是否续期</th><th class="text-center">操作</th></tr></thead><tbody>';
+const SK_HEAD_PPL='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th><th class="text-center">访客通查询</th><th class="text-center">自动续期</th><th class="text-center">操作</th></tr></thead><tbody>';
 
 // 骨架行：列宽与真实列对应，行高对齐真实行，避免内容到位时跳动
 function skRows(n,cells){
@@ -161,15 +196,38 @@ async function api(url,body){
     return j;
 }
 
-async function load(){
-    showSkeleton();
+// 记住两个表格各自的滚动位置 —— 静默刷新后要还原，否则看起来像"页面重开了一次"
+function grabScroll(){
+    const out={};
+    ['recTable','peopleTable'].forEach(id=>{
+        const box=document.getElementById(id).closest('.panel-body');
+        if(box) out[id]=box.scrollTop;
+    });
+    return out;
+}
+function putScroll(sc){
+    Object.keys(sc||{}).forEach(id=>{
+        const box=document.getElementById(id).closest('.panel-body');
+        if(box) box.scrollTop=sc[id];
+    });
+}
+
+// silent=true：不铺骨架屏、不淡入，只把数据换新（改规则/加人接/删除之后用）
+async function load(silent){
+    if(!silent) showSkeleton();
+    const sc=silent?grabScroll():null;
     try{
         const j=await api('/FactoryEntry/Admin/api/overview');
         DATA=j.locs; CUR=(CUR&&DATA[CUR])?CUR:Object.keys(DATA)[0];
         renderAll();
-        const w=document.getElementById('mainWrap');
-        w.classList.remove('adm-fade'); void w.offsetWidth; w.classList.add('adm-fade');
+        if(sc) putScroll(sc);
+        if(!silent){
+            const w=document.getElementById('mainWrap');
+            w.classList.remove('adm-fade'); void w.offsetWidth; w.classList.add('adm-fade');
+        }
     }catch(e){
+        // 静默刷新失败：别把已有内容清掉，弹个提示就够
+        if(silent) return tip(e.message,1);
         // 错误也是一个设计时刻：说清发生了什么，并给一条出路
         document.getElementById('stats').innerHTML='<div class="col-12"><div class="stat-panel">'
             +'<div class="adm-err-title">没能读到配置</div>'
@@ -179,25 +237,29 @@ async function load(){
         document.getElementById('recTable').innerHTML='';
         document.getElementById('peopleTable').innerHTML='';
         document.getElementById('pcount').textContent='';
-    }finally{ chrome(false); }
+    }finally{ if(!silent) chrome(false); renderBulk(); }
 }
 
 function renderAll(){renderStats();renderTabs();renderRec();renderPeople();}
 
+// 统计卡那一行小字：渲染和局部更新共用同一份拼装逻辑，数字不会各算各的
+function metaHtml(d){
+    const onVq=d.people.filter(p=>p.queryEnabled).length;
+    const onRenew=d.people.filter(p=>p.renewEnabled).length;
+    const multi=d.people.filter(p=>p.assigned.length>1).length;
+    const none=d.people.filter(p=>p.assigned.length===0).length;
+    return '访客通 <b style="color:#059669">'+onVq+'</b> · 续期 <b style="color:#2563eb">'+onRenew+'</b>'
+        +(multi?' · 多人接 '+multi:'')
+        +(none?' · <b style="color:#dc2626">无人接 '+none+'</b>':'');
+}
+
 function renderStats(){
     document.getElementById('stats').innerHTML=Object.keys(DATA).map(k=>{
         const d=DATA[k];
-        const on=d.people.filter(p=>p.queryEnabled).length;
-        const onRenew=d.people.filter(p=>p.renewEnabled).length;
-        const multi=d.people.filter(p=>p.assigned.length>1).length;
-        const none=d.people.filter(p=>p.assigned.length===0).length;
-        return '<div class="col-6 col-md-3"><div class="stat-panel">'
+        return '<div class="col-6 col-md-3"><div class="stat-panel" data-loc="'+k+'">'
             +'<div class="k">'+esc(d.title)+'</div>'
             +'<div class="v">'+d.people.length+'<small> 人</small></div>'
-            +'<div class="m">查询 <b style="color:#059669">'+on+'</b>/'+d.people.length+' · 续期 <b style="color:#2563eb">'+onRenew+'</b>'
-            +(multi?' · 多人接 '+multi:'')
-            +(none?' · <b style="color:#dc2626">无人接 '+none+'</b>':'')
-            +'</div></div></div>';
+            +'<div class="m" data-role="meta">'+metaHtml(d)+'</div></div></div>';
     }).join('')
     +'<div class="col-6 col-md-3"><div class="stat-panel"><div class="k">合计</div><div class="v">'
     +Object.values(DATA).reduce((a,d)=>a+d.people.length,0)+'<small> 人</small></div>'
@@ -206,7 +268,7 @@ function renderStats(){
 
 function renderTabs(){
     document.getElementById('tabs').innerHTML=Object.keys(DATA).map(k=>
-        '<button class="tab '+(k===CUR?'active':'')+'" onclick="CUR=\''+k+'\';renderAll()">'+esc(DATA[k].title)+'</button>').join('');
+        '<button class="tab '+(k===CUR?'active':'')+'" onclick="CUR=\''+k+'\';clearPick();renderAll()">'+esc(DATA[k].title)+'</button>').join('');
 }
 
 function renderRec(){
@@ -214,14 +276,14 @@ function renderRec(){
     let h='<thead><tr><th>接待人</th><th class="hide-sm">工号</th><th class="hide-sm">部门</th><th>续期规则</th><th>事由</th><th>带人</th><th class="text-center">操作</th></tr></thead><tbody>';
     if(!d.receptionists.length){h+='<tr><td colspan="7" class="adm-empty">该厂区还没有接待人</td></tr>';}
     d.receptionists.forEach(r=>{
-        h+='<tr><td class="nm" data-label="接待人">'+esc(r.name||'(未命名)')+'</td>'
+        h+='<tr data-rid="'+esc(r.id)+'"><td class="nm" data-label="接待人">'+esc(r.name||'(未命名)')+'</td>'
           +'<td class="mono hide-sm" data-label="工号">'+esc(r.id)+'</td>'
           +'<td class="hide-sm text-muted" style="font-size:.78rem" data-label="部门">'+esc(r.dept)+'</td>'
           +'<td data-label="续期规则"><span class="pill '+(r.threshold!=null?'pill-blue':'pill-gray')+' edit" onclick="editRule(\''+esc(r.id)+'\')">'
           +(r.threshold!=null?'≤'+r.threshold+' 天续 '+r.days+' 天':'跟随厂区 '+d.renewThreshold+'/'+d.renewDays)+'</span></td>'
           +'<td style="max-width:280px" data-label="事由"><span class="edit" onclick="editReason(\''+esc(r.id)+'\')" title="'+esc(r.reason)+'">'
           +(r.reason?esc(r.reason.length>28?r.reason.slice(0,28)+'…':r.reason):'<span class="text-muted">未填</span>')+'</span></td>'
-          +'<td data-label="带人">'+r.peopleCount+(r.peopleTotal>r.peopleCount?' <span class="text-muted" style="font-size:.72rem">/ '+r.peopleTotal+'</span>':'')+'</td>'
+          +'<td data-label="带人" data-role="cnt">'+cntHtml(r.peopleCount,r.peopleTotal)+'</td>'
           +'<td class="text-center" data-label="操作"><span class="del-btn" title="删除这个接待人" onclick="deleteRec(\''+esc(r.id)+'\')">🗑</span></td></tr>';
     });
     document.getElementById('recTable').innerHTML=h+'</tbody>';
@@ -231,7 +293,10 @@ function renderPeople(){
     const d=DATA[CUR], kw=KW.trim().toLowerCase();
     const list=d.people.filter(p=>!kw||[p.name,p.idNo,p.receptionistName].join(' ').toLowerCase().includes(kw));
     document.getElementById('pcount').textContent='共 '+d.people.length+' 人'+(kw?'，匹配 '+list.length:'');
-    let h='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th><th class="text-center">是否查询</th><th class="text-center">是否续期</th><th class="text-center">操作</th></tr></thead><tbody>';
+    let h='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th>'
+        +'<th class="text-center" title="开启后，这个人会出现在「访客通」查询页面上（手动查看状态用）">访客通查询</th>'
+        +'<th class="text-center" title="开启后，他的访客证到期时系统会自动出单续期">自动续期</th>'
+        +'<th class="text-center">操作</th></tr></thead><tbody>';
     if(!list.length){h+='<tr><td colspan="6" class="adm-empty">没有匹配的人</td></tr>';}
     list.forEach(p=>{
         const chips = p.assigned.length
@@ -239,23 +304,86 @@ function renderPeople(){
                 +esc(a.name)+'<span class="chip-x" onclick="removeRec(\''+p.idBase64+'\',\''+esc(a.id)+'\')" title="取消这个接待人">×</span></span>').join(' ')
             : '<span class="pill pill-red">还没人接</span>';
         h+='<tr class="'+(p.queryEnabled?'':'off')+'">'
-          +'<td class="nm" data-label="姓名">'+esc(p.name||'(未命名)')+'</td>'
+          +'<td class="nm" data-label="姓名"><input type="checkbox" class="row-pick" data-id="'+esc(p.idBase64)+'"'
+          +(PICKED.has(p.idBase64)?' checked':'')+' onchange="onPickChange()"> '+esc(p.name||'(未命名)')+'</td>'
           +'<td class="mono hide-sm" data-label="证件号">'+esc(maskId(p.idNo))+'</td>'
           +'<td style="max-width:420px" data-label="由谁接">'+chips
           +' <span class="add-rec" onclick="addRec(\''+p.idBase64+'\')">+ 加人接</span></td>'
-          +'<td class="text-center" data-label="是否查询"><div class="form-check form-switch d-inline-block m-0">'
+          +'<td class="text-center" data-label="访客通查询"><div class="form-check form-switch d-inline-block m-0">'
           +'<input class="form-check-input" type="checkbox" role="switch"'+(p.queryEnabled?' checked':'')
           +' onchange="togglePerson(\''+p.idBase64+'\',this,\'query\')"></div></td>'
-          +'<td class="text-center" data-label="是否续期"><div class="form-check form-switch d-inline-block m-0">'
+          +'<td class="text-center" data-label="自动续期"><div class="form-check form-switch d-inline-block m-0">'
           +'<input class="form-check-input" type="checkbox" role="switch"'+(p.renewEnabled?' checked':'')
           +' onchange="togglePerson(\''+p.idBase64+'\',this,\'renew\')"></div></td>'
-          +'<td class="text-center" data-label="操作"><span class="del-btn" title="删除这个人" onclick="deletePerson(\''+p.idBase64+'\')">🗑</span></td>'
+          +'<td class="text-center" data-label="操作">'
+          +'<span class="info-btn" title="查看完整档案（需要密码）" onclick="openInfo(\''+p.idBase64+'\')">👁</span>'
+          +'<span class="del-btn" title="删除这个人" onclick="deletePerson(\''+p.idBase64+'\')">🗑</span></td>'
           +'</tr>';
     });
     document.getElementById('peopleTable').innerHTML=h+'</tbody>';
 }
 
 function curPerson(id){return DATA[CUR].people.find(p=>p.idBase64===id);}
+
+// ---------- 多选：几个人一起开单 ----------
+let PICKED = new Set();
+
+function onPickChange(){
+    PICKED = new Set([...document.querySelectorAll('#peopleTable .row-pick:checked')].map(c => c.dataset.id));
+    renderBulk();
+}
+function renderBulk(){
+    const n = PICKED.size;
+    const bar = document.getElementById('bulk');
+    if(!bar) return;
+    bar.style.display = n ? '' : 'none';
+    const t = document.getElementById('bulkN');
+    if(t) t.textContent = '已选 ' + n + ' 人';
+}
+function pickAllVisible(){
+    document.querySelectorAll('#peopleTable .row-pick').forEach(c => { c.checked = true; });
+    onPickChange();
+}
+function clearPick(){
+    PICKED.clear();
+    document.querySelectorAll('#peopleTable .row-pick').forEach(c => { c.checked = false; });
+    renderBulk();
+}
+
+// ---------- 局部更新：拨开关后只动必需的那几处，不重绘整页 ----------
+function cntHtml(on,total){
+    return on+(total>on?' <span class="text-muted" style="font-size:.72rem">/ '+total+'</span>':'');
+}
+function patchStats(locKey){
+    const d=DATA[locKey]; if(!d) return;
+    const box=document.querySelector('#stats .stat-panel[data-loc="'+locKey+'"]');
+    if(!box) return;
+    const m=box.querySelector('[data-role="meta"]');
+    if(m) m.innerHTML=metaHtml(d);
+}
+function patchRecCounts(d){
+    if(!d) return;
+    d.receptionists.forEach(r=>{
+        const mine=d.people.filter(p=>p.assignedIds.includes(r.id));
+        const on=mine.filter(p=>p.renewEnabled).length;
+        r.peopleCount=on; r.peopleTotal=mine.length;
+        const tr=document.querySelector('#recTable tr[data-rid="'+r.id+'"]');
+        if(!tr) return;
+        const cell=tr.querySelector('[data-role="cnt"]');
+        if(cell) cell.innerHTML=cntHtml(on,mine.length);
+    });
+}
+// 一个开关拨完后的全部界面变化，就在这里，别处不用动
+function applyToggle(idBase64,kind,on,tr){
+    const d=DATA[CUR]; if(!d) return;
+    const p=d.people.find(x=>x.idBase64===idBase64); if(!p) return;
+    if(kind==='renew') p.renewEnabled=!!on;
+    else { p.queryEnabled=!!on; p.enabled=!!on; }
+    // 只改这一行的灰显（查询名单外的人整行变淡）
+    if(tr) tr.classList.toggle('off', !p.queryEnabled);
+    patchStats(CUR);
+    patchRecCounts(d);
+}
 
 // ---------- 弹层 ----------
 function openDlg(title,bodyHtml,onOk){
@@ -273,33 +401,179 @@ async function togglePerson(idBase64,el,kind){
     const isRenew = kind === 'renew';
     const p=curPerson(idBase64);
     const nm = p ? p.name : '该员工';
-    var openToday = false;
+
+    // ⛔ 开启自动续期必须先选一天开单：开关先弹回关闭，开单成功才点亮
+    //    （不依赖弹层的 hidden 事件，那个事件不触发也不会留下错的开关状态）
+    if(isRenew && el.checked){
+        el.checked = false;
+        openRenewDialog(idBase64, el);
+        return;
+    }
 
     if(el.checked){
-        if(isRenew){
-            if(!confirm('✅ 开启「'+nm+'」的续期？\n\n开启后，查到他要到期了就会自动出单。')) { el.checked=false; return; }
-        }else{
-            // 开启查询只改开关状态，不问也不开今日单（openToday 恒为 false）
-            if(!confirm('✅ 开启「'+nm+'」的查询？\n\n开启后，系统会去查他/她的访客状态，到期才会自动续期。')) { el.checked=false; return; }
-        }
+        // 开启访客通只改名单，不发任何包
+        if(!confirm('✅ 让「'+nm+'」出现在访客通？\n\n开启后，访客通查询页会显示他的访客证状态。\n（不发单，也和自动续期无关）')) { el.checked=false; return; }
     }else{
         if(isRenew){
-            if(!confirm('⛔ 关闭「'+nm+'」的续期？\n\n关闭后，只查状态、不自动出单（已有单据不受影响）。')) { el.checked=true; return; }
+            if(!confirm('⛔ 关闭「'+nm+'」的自动续期？\n\n关闭后不再为他自动出单（已有单据不受影响）。\n（访客通查询照旧）')) { el.checked=true; return; }
         }else{
-            if(!confirm('⛔ 关闭「'+nm+'」的查询？\n\n关闭后，不会再查他/她，也就不会自动续期（已有单据不受影响）。')) { el.checked=true; return; }
+            if(!confirm('⛔ 把「'+nm+'」从访客通移除？\n\n关闭后，访客通查询页不再显示他（不发单，也不影响自动续期）。')) { el.checked=true; return; }
         }
     }
 
+    const tr = el.closest('tr');
+    const want = el.checked;
+    el.disabled = true;               // 请求期间锁住，防抖防止连点拨两次
     try{
-        const j = await api('/FactoryEntry/Admin/api/toggle',{loc:CUR,idBase64,enabled:el.checked,kind:kind,openToday:openToday});
-        var m = (isRenew ? '续期' : '查询') + (el.checked ? '已开启' : '已关闭');
-        if(j.today && j.today.submitted){
-            m += ' · 今日开单(' + (j.today.date||'') + ')：' + (j.today.success ? '✅ 已提交' : '❌ ' + j.today.msg);
-        }
-        tip(m);
-        await load();
-    }catch(e){ el.checked=!el.checked; tip(e.message,1); }
+        await api('/FactoryEntry/Admin/api/toggle',{loc:CUR,idBase64,enabled:want,kind:kind});
+        // ✅ 只做局部更新：不重新拉数据、不铺骨架屏、不重绘表格
+        applyToggle(idBase64,kind,want,tr);
+        tip((isRenew ? '自动续期' : '访客通') + (want ? '已开启' : '已移除'));
+    }catch(e){
+        el.checked = !want;
+        tip(e.message,1);
+    }finally{
+        el.disabled = false;
+    }
 }
+
+// ---------- 开启自动续期：必须先选一天开单 ----------
+// 单人 / 多人都走这里：选一天 → 按接待人分组开单 → 开成才开启续期
+let RENEW_CTX = null;
+
+const bjToday = function(){ return new Date(Date.now() + 28800000).toISOString().slice(0, 10); };
+const bjDay = function(n){
+    const base = Date.parse(bjToday() + 'T00:00:00+08:00');
+    return new Date(base + n * 86400000 + 28800000).toISOString().slice(0, 10);
+};
+
+function openBatchRenew(){
+    const ids = [...PICKED];
+    if(!ids.length) return tip('先勾选要开启的人', 1);
+    openRenewDialog(ids, null);
+}
+
+function openRenewDialog(arg, el){
+    const ids = Array.isArray(arg) ? arg.slice() : [arg];
+    const names = ids.map(function(id){ const q = curPerson(id); return q ? q.name : id; });
+    RENEW_CTX = { ids: ids, el: el, busy: false, done: false };
+
+    const today = bjToday(), maxDay = bjDay(30);
+    document.getElementById('renewTitle').textContent = ids.length === 1
+        ? ('开启「' + (names[0] || '该员工') + '」的自动续期')
+        : ('开启这 ' + ids.length + ' 个人的自动续期');
+
+    document.getElementById('renewBody').innerHTML =
+        '<div class="renew-warn">开启自动续期<b>必须同时开一单</b>，不开单不允许开启。</div>'
+        + (ids.length > 1
+            ? '<div class="renew-people">' + names.map(function(n){ return '<span class="renew-chip">'+esc(n)+'</span>'; }).join('') + '</div>'
+              + '<div class="renew-rule">按接待人分组开单：<b>同一个接待人的几个人拼成一张单</b>，不同接待人分开开单。</div>'
+            : '')
+        + '<label class="form-label small text-muted mb-1">开哪一天的单</label>'
+        + '<input type="date" id="renewDate" class="form-control form-control-sm" value="' + today + '" min="' + today + '" max="' + maxDay + '">'
+        + '<div class="renew-hint">选哪天就提交哪天的入厂申请 —— <b>真实提交，会创建访客单，无法撤回</b>。<br>开单成功后才开启自动续期；开单失败则保持关闭。</div>'
+        + '<div class="adm-err-msg mb-0" id="renewErr" style="min-height:18px"></div>';
+
+    const cancel = document.getElementById('renewCancel');
+    if(cancel) cancel.textContent = '取消（不开）';
+    const ok = document.getElementById('renewOk');
+    ok.style.display = ''; ok.disabled = false;
+    ok.textContent = ids.length > 1 ? ('开单并开启 ' + ids.length + ' 人') : '开单并开启';
+    ok.onclick = doRenewEnable;
+    const inp = document.getElementById('renewDate');
+    inp.onkeydown = function(e){ if(e.key === 'Enter'){ e.preventDefault(); doRenewEnable(); } };
+
+    const dlg = document.getElementById('renewDlg');
+    bootstrap.Modal.getOrCreateInstance(dlg).show();
+    dlg.addEventListener('shown.bs.modal', function(){ inp.focus(); }, { once: true });
+}
+
+// 开单结果：一单一行，成功的绿、失败的红
+function renderRenewResult(j, date){
+    const groups = (j && j.groups) || [];
+    const okN = groups.filter(function(g){ return g.success; }).length;
+    const badN = groups.length - okN;
+    const head = badN === 0
+        ? '<div class="renew-res-head ok">✅ 已开 ' + okN + ' 单（' + esc(date) + '），' + ((j && j.total) || 0) + ' 人已开启自动续期</div>'
+        : (okN === 0
+            ? '<div class="renew-res-head bad">❌ 全部失败，没有开启任何人</div>'
+            : '<div class="renew-res-head warn">⚠️ 成功 ' + okN + ' 单、失败 ' + badN + ' 单</div>');
+
+    const rows = groups.map(function(g){
+        return '<div class="renew-res ' + (g.success ? 'ok' : 'bad') + '">'
+            + '<div class="renew-res-top">' + (g.success ? '✅' : '❌')
+            + ' <b>' + esc(g.recName || g.recId) + '</b> · ' + g.count + ' 人'
+            + (g.success ? '<span class="renew-res-tag">已开启</span>' : '<span class="renew-res-tag bad">未开启</span>')
+            + '</div>'
+            + '<div class="renew-res-nm">' + esc((g.names || []).join('、')) + '</div>'
+            + (g.success ? '' : '<div class="renew-res-msg">' + esc(g.msg || '') + '</div>')
+            + '</div>';
+    }).join('');
+
+    document.getElementById('renewTitle').textContent = '开单结果';
+    document.getElementById('renewBody').innerHTML =
+        head + rows
+        + '<div class="renew-hint">已提交的单据无法撤回，可到「日志」页查看明细。</div>';
+
+    const ok = document.getElementById('renewOk');
+    ok.style.display = 'none'; ok.onclick = null;
+    const cancel = document.getElementById('renewCancel');
+    if(cancel) cancel.textContent = '关闭';
+}
+
+async function doRenewEnable(){
+    const ctx = RENEW_CTX;
+    if(!ctx || ctx.busy) return;
+    const ok  = document.getElementById('renewOk');
+    const err = document.getElementById('renewErr');
+    const inp = document.getElementById('renewDate');
+    const date = ((inp && inp.value) || '').trim();
+
+    if(!date){ if(err) err.textContent = '必须选一天开单，否则不能开启'; if(inp) inp.focus(); return; }
+    if(err) err.textContent = '';
+
+    ctx.busy = true; ok.disabled = true; ok.textContent = '开单中…';
+    try{
+        // 这里不能走 api()：全部失败时后端返回 200 + ok:false，明细在 groups 里
+        const resp = await fetch('/FactoryEntry/Admin/api/renew/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pwd: ADMIN_PWD, loc: CUR, idBase64s: ctx.ids, openDate: date })
+        });
+        const j = await resp.json().catch(function(){ return null; });
+        if(!resp.ok) throw new Error((j && j.msg) || ('请求失败 HTTP ' + resp.status));
+
+        ctx.done = true;
+        const opened = (j && j.successCount) || 0;
+        if(ctx.ids.length === 1 && ctx.el){
+            // 单人：局部更新，不重绘整页
+            if(opened > 0){
+                applyToggle(ctx.ids[0], 'renew', true, ctx.el.closest('tr'));
+                ctx.el.checked = true;
+            } else {
+                ctx.el.checked = false;
+            }
+        } else {
+            await load(true);          // 多人：静默刷新（无骨架屏、保留滚动位置）
+        }
+        clearPick();
+        renderRenewResult(j, date);
+        tip(opened > 0
+            ? ('已开 ' + opened + ' 单 · ' + (j.successCount + j.failCount) + ' 组')
+            : '全部开单失败，没有开启任何人', opened > 0 ? 0 : 1);
+    }catch(e){
+        if(err) err.textContent = e.message || '开单失败，未开启';
+        ok.style.display = ''; ok.disabled = false;
+        ok.textContent = ctx.ids.length > 1 ? ('开单并开启 ' + ctx.ids.length + ' 人') : '开单并开启';
+    }finally{
+        if(RENEW_CTX) RENEW_CTX.busy = false;
+    }
+}
+
+// 弹层收起后清掉上下文（开关回弹在打开弹层时就做完了，这里只是收尾）
+document.getElementById('renewDlg').addEventListener('hidden.bs.modal', function(){
+    RENEW_CTX = null;
+});
 
 function editRule(recId){
     const d=DATA[CUR], r=d.receptionists.find(x=>x.id===recId); if(!r) return;
@@ -315,7 +589,7 @@ function editRule(recId){
             if(!isFinite(t)||!isFinite(dd)) return tip('请填写数字',1);
             if(!confirm('确认把「'+(r.name||recId)+'」的规则改为：余量 ≤' + t + ' 天时续 ' + dd + ' 天？\n\n该接待人名下所有人共用这条规则，下一次续期生效。')) return;
             await api('/FactoryEntry/Admin/api/receptionist',{loc:CUR,id:recId,patch:{renewThreshold:t,renewDays:dd}});
-            closeDlg(); tip('规则已保存'); await load();
+            closeDlg(); tip('规则已保存'); await load(true);
         });
 }
 
@@ -329,14 +603,14 @@ function editReason(recId){
             const v=document.getElementById('f_r').value.trim();
             if(!confirm('确认把「'+(r.name||recId)+'」的事由改为：\n\n' + (v || '（空）') + '\n\n该接待人名下所有人共用这条事由，下一次续期生效。')) return;
             await api('/FactoryEntry/Admin/api/receptionist',{loc:CUR,id:recId,patch:{visitReason:v}});
-            closeDlg(); tip('事由已保存'); await load();
+            closeDlg(); tip('事由已保存'); await load(true);
         });
 }
 
 async function saveAssign(idBase64, list){
     try{
         await api('/FactoryEntry/Admin/api/person/receptionists',{loc:CUR,idBase64,receptionists:list});
-        await load();
+        await load(true);
     }catch(e){ tip(e.message,1); }
 }
 
@@ -382,7 +656,7 @@ async function deletePerson(idBase64){
     try{
         const j = await api('/FactoryEntry/Admin/api/person/delete',{loc:CUR,idBase64,pwd});
         tip('已删除「'+j.name+'」');
-        await load();
+        await load(true);
     }catch(e){ tip(e.message,1); }
 }
 
@@ -398,8 +672,123 @@ async function deleteRec(recId){
     try{
         const j = await api('/FactoryEntry/Admin/api/receptionist/delete',{loc:CUR,id:recId,pwd});
         tip('已删除接待人「'+j.name+'」');
-        await load();
+        await load(true);
     }catch(e){ tip(e.message,1); }
+}
+
+// ---------- 查看人员档案：二次密码（与「删除日志」同一个：521520） ----------
+let INFO_TARGET = null;
+
+function openInfo(idBase64){
+    const p = curPerson(idBase64); if(!p) return;
+    INFO_TARGET = idBase64;
+    document.getElementById('infoTitle').textContent = '查看「'+(p.name||'该员工')+'」的档案';
+    document.getElementById('infoBody').innerHTML =
+        '<label class="form-label small text-muted mb-1">查看档案需要密码</label>'
+        +'<input type="password" id="infoPwd" class="form-control form-control-sm" autocomplete="off" placeholder="和「删除日志」是同一个密码">'
+        +'<div class="adm-err-msg mt-2" id="infoErr" style="min-height:16px;margin-bottom:0"></div>'
+        +'<div class="text-muted" style="font-size:.74rem">每次查看都要重新输一次，密码不会留在页面里。</div>';
+    const ok = document.getElementById('infoOk');
+    ok.style.display = ''; ok.textContent = '查看'; ok.disabled = false; ok.onclick = doInfo;
+    const inp = document.getElementById('infoPwd');
+    inp.onkeydown = function(e){ if(e.key==='Enter'){ e.preventDefault(); doInfo(); } };
+    const dlg = document.getElementById('infoDlg');
+    bootstrap.Modal.getOrCreateInstance(dlg).show();
+    dlg.addEventListener('shown.bs.modal', function(){ inp.focus(); }, { once: true });
+}
+
+async function doInfo(){
+    const inp = document.getElementById('infoPwd');
+    const err = document.getElementById('infoErr');
+    const ok = document.getElementById('infoOk');
+    const code = (inp && inp.value) || '';
+    if(!code){ if(err) err.textContent = '请输入密码'; return; }
+    if(err) err.textContent = '';
+    ok.disabled = true; ok.textContent = '查询中…';
+    try{
+        const j = await api('/FactoryEntry/Admin/api/person/info',{ loc: CUR, idBase64: INFO_TARGET, pwdInfo: code });
+        renderInfo(j);
+        // 已经拿到了：footer 只留「关闭」一个按钮，别再叠一个同名的
+        ok.style.display = 'none'; ok.onclick = null;
+    }catch(e){
+        if(err) err.textContent = e.message || '密码错误';
+        ok.style.display = ''; ok.disabled = false; ok.textContent = '查看'; ok.onclick = doInfo;
+        if(inp){ inp.value = ''; inp.focus(); }
+    }
+}
+
+// 附件缩略图：和「人员配置生成」页取证件照完全一样的取法
+//   1) 主图直接吃 previewUrl
+//      - ImageField（免冠照片）是 dingplus 直链
+//      - AttachmentField（证件照/社保）是 /o/xxx&type=open&process=image/resize...
+//        该地址会 302 到 yida.avaryholding.com 的 OSS 签名直链，签名在 URL 里，
+//        不需要 Cookie，浏览器可以直连 —— 所以配置生成页也不做代理
+//   2) 直连失败才退回服务端代取（偶尔外网波动/签名过期时兜底）
+//   3) 只有真图片才放 <img>；PDF 之类显示 📄 图标，和配置生成判断一致
+//   4) 点开看原图走服务端代取 downloadUrl：宜搭的 url/downloadUrl 带 type=download
+//      会变成下载，代取回来是 inline，浏览器直接显示原图
+function infoFiles(arr){
+    if(!arr || !arr.length) return '<span class="text-muted" style="font-size:.78rem">—</span>';
+    const viaServer = function(u){ return u ? ('/FactoryEntry/Builder/file?url='+encodeURIComponent(u)) : ''; };
+    const isImg = function(name){ return /.(jpe?g|png|webp|gif|bmp)$/i.test(String(name||'')); };
+    return '<div class="info-files">'+arr.map(function(f){
+        const direct = f.preview || f.href || '';
+        const proxy  = viaServer(f.preview || f.href);
+        const href   = viaServer(f.href || f.preview);
+        const pic    = isImg(f.name) && direct
+            ? '<img src="'+esc(direct)+'" alt="" data-proxy="'+esc(proxy)+'" onerror="this.onerror=null;this.src=this.dataset.proxy">'
+            : '';
+        return '<a class="info-file" href="'+esc(href)+'" target="_blank" rel="noopener" title="'+esc(f.name)+'（点开看原图）">'
+            +'<span class="info-thumb">'+pic+'</span>'
+            +'<span class="info-file-nm">'+esc(f.name)+'</span></a>';
+    }).join('')+'</div>';
+}
+
+function renderInfo(j){
+    const onOff = function(v){ return v ? '<span class="pill pill-green">已开启</span>' : '<span class="pill pill-gray">未开启</span>'; };
+    const row = function(k,v){
+        return '<div class="info-row"><span class="info-k">'+esc(k)+'</span><span class="info-v mono">'+esc(v||'—')+'</span></div>';
+    };
+    const rows =
+        row('姓名', j.name)
+        + row('有效身份证件', j.idType)
+        + row('证件号码', j.idNo)
+        + row('联系方式', (j.areaCode ? j.areaCode+' ' : '') + (j.phone||''))
+        + row('厂区', j.locTitle)
+        + row('人员键', j.idBase64);
+
+    const asg = j.assigned.length
+        ? j.assigned.map(function(a){
+            return '<div class="info-rec"><b>'+esc(a.name)+'</b>'
+                +'<span class="text-muted">工号 '+esc(a.id)+'</span>'
+                +'<span class="text-muted">'+esc(a.dept||'—')+'</span>'
+                +'<span class="text-muted">'+esc(a.phone||'—')+'</span>'
+                +'<span class="pill pill-blue">≤'+a.threshold+' 天续 '+a.days+' 天</span>'
+                +'<div class="info-reason">事由：'+esc(a.reason||'（未填）')+'</div></div>';
+        }).join('')
+        : '<span class="pill pill-red">还没人接（当前不会为他出单）</span>';
+
+    const detail = j.fields.map(function(f){
+        return '<tr><td class="text-muted">'+esc(f.label)+'</td><td>'
+            + (f.files.length ? infoFiles(f.files) : esc(f.value||'—')) + '</td></tr>';
+    }).join('');
+
+    document.getElementById('infoBody').innerHTML =
+        '<div class="info-rows">'+rows+'</div>'
+        + '<div class="info-sec"><div class="info-h">开关状态</div><div class="info-inline">'
+        + '<span class="info-tag">访客通查询</span>'+onOff(j.queryEnabled)
+        + '<span class="info-tag" style="margin-left:16px">自动续期</span>'+onOff(j.renewEnabled)
+        + '</div></div>'
+        + '<div class="info-sec"><div class="info-h">由谁接</div>'+asg+'</div>'
+        + '<div class="info-sec"><div class="info-h">免冠照片</div>'+infoFiles(j.files.photo)+'</div>'
+        + '<div class="info-sec"><div class="info-h">证件照片</div>'+infoFiles(j.files.idCard)+'</div>'
+        + '<div class="info-sec"><div class="info-h">社保 / 在职证明</div>'+infoFiles(j.files.social)+'</div>'
+        + (j.files.other && j.files.other.length ? '<div class="info-sec"><div class="info-h">其他附件</div>'+infoFiles(j.files.other)+'</div>' : '')
+        + '<details class="info-details"><summary>全部原始字段（'+j.fields.length+' 项，与报文里的人员表格同序）</summary>'
+        + '<table class="info-tbl"><tbody>'+detail+'</tbody></table></details>'
+        + '<div class="info-src">数据来源：'
+        + (j.fromDb ? '<b style="color:#059669">数据库（Redis）</b>' : '<b style="color:#b45309">代码配置（还没迁到库）</b>')
+        + ' · 以上为只读查看，未改动任何数据</div>';
 }
 
 document.getElementById('q').addEventListener('input',e=>{KW=e.target.value;renderPeople();});

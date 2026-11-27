@@ -73,21 +73,13 @@ const buildOperatorMeta = (req) => {
 // 参与续期开关（配置管理页写入 Redis Set，不设过期时间）
 // 读取失败时返回空集合 —— 等价于"全部启用"，行为与改动前一致
 // ==========================================
-// 「查询了但不续期」的人 = 查询名单 − 续期名单
-// 仍然交给 calculatePlan 现有的 disabledIds 机制过滤，calculatePlan 本身一行不改
-const loadDisabledIds = async (loc) => {
-    try {
-        if (!loc) return new Set();
-        const [queryIds, renewIds] = await Promise.all([
-            configStore.loadQueryList(loc),
-            configStore.loadRenewList(loc)
-        ]);
-        return new Set(queryIds.filter(id => !renewIds.has(id)));
-    } catch (e) {
-        console.warn("   [开关] 读取续期名单失败，按全部续期处理：" + e.message);
-        return new Set();
-    }
-};
+// ⚠️ 这一层已经不需要了：
+//    自动续期的点名名单（locConfig.query.visitorIdNos）现在直接等于「自动续期」开关集合，
+//    查的就是要出单的人，不存在"查了但不续期"的中间态。
+//    以前这里算「查询名单 − 续期名单」，改完之后算出来的是「旧查询名单里但已关掉续期的人」，
+//    那些人压根不在查询范围内，打印"已停用 N 人本次跳过"是误导。
+//    保留函数只为兼容 calculatePlan 的 opts 参数（传空集合，行为与不传一致）。
+const loadDisabledIds = async () => new Set();
 
 const saveLogToRedis = async (actionType, location, summary, payloadData, stableKey, req) => {
     try {

@@ -380,8 +380,8 @@
                 ⚠️ 这是<b>写数据库</b>的操作；如果勾了「同时生成今天的入厂申请」，还会<b>真实提交一张访客单</b>，无法撤回。
             </div>
             <label class="save-chk"><input type="checkbox" id="saveEnable" checked> 保存后立即开启，参与自动续期</label>
-            <label class="save-chk"><input type="checkbox" id="saveToday" checked> 同时生成「今天」的入厂申请
-                <span class="save-warn">（真实提交，会创建访客单）</span></label>
+            <label class="save-chk"><input type="checkbox" id="saveToday"> 同时生成「今天」的入厂申请
+                <span class="save-warn">（默认不开；要开必须输操作密码，会真实提交访客单）</span></label>
             <button class="btn-save" id="saveBtn">💾 保存到数据库</button>
             <div class="save-msg" id="saveMsg"></div>
         </div>
@@ -894,6 +894,62 @@ function switchPane(btn) {
 (function () {
     var state = 0;          // 0=未比对 1=已比对待确认 2=待发包确认
     var lastCheck = null;
+    var todayPwd = "";      // 勾选「今天开单」时验过的密码，保存时直接复用
+
+
+
+    // ⛔ 「今天开单」默认不开：要勾上必须先输对操作密码
+
+    (function () {
+
+        var box = el("saveToday");
+
+        if (!box) return;
+
+        box.addEventListener("change", function () {
+
+            if (!box.checked) { todayPwd = ""; return; }
+
+            var p = prompt("要生成「今天」的入厂申请，请输入操作密码：\n\n（这会真实提交一张访客单，无法撤回）");
+
+            if (!p) { box.checked = false; todayPwd = ""; return; }
+
+            fetch("/FactoryEntry/Admin/api/login", {
+
+                method: "POST",
+
+                headers: { "Content-Type": "application/json" },
+
+                body: JSON.stringify({ pwd: p })
+
+            }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (j) {
+
+                if (!j || !j.ok) {
+
+                    box.checked = false; todayPwd = "";
+
+                    alert("密码错误，已取消「今天开单」");
+
+                    return;
+
+                }
+
+                todayPwd = p;
+
+                msg("已确认：保存时会同时提交今天的入厂申请", "warn");
+
+            }).catch(function () {
+
+                box.checked = false; todayPwd = "";
+
+                alert("密码校验失败，已取消「今天开单」");
+
+            });
+
+        });
+
+    })();
+
 
     function el(id) { return document.getElementById(id); }
     function msg(t, cls) { var m = el("saveMsg"); if (m) { m.textContent = t; m.className = "save-msg " + (cls || ""); } }
@@ -1004,7 +1060,10 @@ function switchPane(btn) {
     function doSave() {
         var f = readForm();
         if (!f) return;
-        var pwd = prompt("请输入操作密码：");
+        // 勾了「今天开单」且已经验过密码 → 直接用；否则照旧问
+
+        var pwd = (f.openToday && todayPwd) ? todayPwd : prompt("请输入操作密码：");
+
         if (!pwd) { resetBtn("💾 保存到数据库", ""); state = 0; return; }
 
         var btn = el("saveBtn");

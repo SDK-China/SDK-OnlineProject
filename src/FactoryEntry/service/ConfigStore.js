@@ -30,8 +30,11 @@ const K = {
     //    FeDisabled 已废弃（只有"不在 FeEnabled 里"才是关闭），迁移后清空，代码不再写它
     enabled: (loc) => `FeEnabled:${loc}`,
     queryOrder: (loc) => `FeQueryOrder:${loc}`,
-    // 🌟 是否续期（查询到要到期了，给不给他出单）—— 与「是否查询」是两个独立开关
-    //    查询开启但续期关闭 = 只查状态、不自动出单
+    // 🌟 访客通查询名单：谁出现在「访客通」查询页面上（手动查看用）
+    //    与自动续期的点名（FeEnabled）完全独立，互不影响
+    vq: (loc) => `FeVq:${loc}`,
+    vqOrder: (loc) => `FeVqOrder:${loc}`,
+    // ⚠️ 已废弃：是否续期现在直接用 FeEnabled（自动续期点名）表示
     renew: (loc) => `FeRenew:${loc}`,
     disabled: (loc) => `FeDisabled:${loc}`,
     meta: 'FeMeta'
@@ -253,10 +256,64 @@ const saveQueryList = async (loc, ids) => {
     return uniq;
 };
 
+// ==========================================
+// 访客通查询名单（FeVq）—— 独立于自动续期
+// ==========================================
+const loadVqList = async (loc) => {
+    const arr = await redis.smembers(K.vq(loc)).catch(() => []);
+    const set = new Set(Array.isArray(arr) ? arr : []);
+    if (set.size === 0) return [];
+    const order = await readOrder(K.vqOrder(loc));
+    const out = [];
+    const seen = new Set();
+    for (const id of order) if (set.has(id) && !seen.has(id)) { out.push(id); seen.add(id); }
+    for (const id of set) if (!seen.has(id)) { out.push(id); seen.add(id); }
+    return out;
+};
+
+const setPersonVq = async (loc, idBase64, on) => {
+    const order = await readOrder(K.vqOrder(loc));
+    if (on) {
+        await redis.sadd(K.vq(loc), idBase64);
+        if (!order.includes(idBase64)) {
+            order.push(idBase64);
+            await redis.set(K.vqOrder(loc), JSON.stringify(order));
+        }
+    } else {
+        await redis.srem(K.vq(loc), idBase64);
+        const next = order.filter(x => x !== idBase64);
+        if (next.length !== order.length) await redis.set(K.vqOrder(loc), JSON.stringify(next));
+    }
+};
+
+// 迁移/批量设置：整体写入某厂区访客通名单（保序）
+const saveVqList = async (loc, ids) => {
+    const arr = (Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x);
+    const uniq = [...new Set(arr)];
+    await redis.del(K.vq(loc));
+    if (uniq.length) await redis.sadd(K.vq(loc), ...uniq);
+    await redis.set(K.vqOrder(loc), JSON.stringify(uniq));
+    return uniq;
+};
+
 // 🌟 读某厂区「是否续期」名单（Set）。默认跟查询名单一致，可单独关掉某个人
 const loadRenewList = async (loc) => {
     const arr = await redis.smembers(K.renew(loc)).catch(() => []);
     return new Set(Array.isArray(arr) ? arr : []);
+};
+
+// 🌟 自动续期名单（保序）：FeRenew 里的人，按 FeQueryOrder 的顺序排
+//    自动续期真正用的就是这份 —— 与访客通查询（FeVq）完全无关
+const loadRenewOrdered = async (loc) => {
+    const arr = await redis.smembers(K.renew(loc)).catch(() => []);
+    const set = new Set(Array.isArray(arr) ? arr : []);
+    if (set.size === 0) return [];
+    const order = await readOrder(K.queryOrder(loc));
+    const out = [];
+    const seen = new Set();
+    for (const id of order) if (set.has(id) && !seen.has(id)) { out.push(id); seen.add(id); }
+    for (const id of set) if (!seen.has(id)) { out.push(id); seen.add(id); }
+    return out;
 };
 
 // 设置某个人「是否续期」：on=true 出单，false 只查不续
@@ -295,11 +352,11 @@ const hydrate = async (locConfigs, opts = {}) => {
 
         try {
             // ⚡ 三类数据并行取，别串行等（每次 Redis 往返约 500ms）
-            const [rmap, bmap, pmap, qlist] = await Promise.all([
+            const [rmap, bmap, pmap, renewList] = await Promise.all([
                 loadReceptionists(locKey),
                 loadBindings(locKey),
                 loadPersons(locKey),
-                loadQueryList(locKey)
+                loadRenewOrdered(locKey)
             ]);
 
             if (Object.keys(rmap).length) {
@@ -315,12 +372,11 @@ const hydrate = async (locConfigs, opts = {}) => {
                 persons += Object.keys(pmap).length;
             }
 
-            // 🌟 「是否查询」名单完全由库决定（FeEnabled，按 FeQueryOrder 保序）
-            //    代码里的 visitorIdNos 已清空，不再作为基底合并；FeDisabled 已废弃
-            //    默认关 = 不在 FeEnabled 里，界面上每个人的开关就是这条记录
+            // 🌟 自动续期的点名名单 = FeRenew（按 FeQueryOrder 保序）
+            //    注意：这和「访客通查询」是两回事，访客通名单走 FeVq，互不影响
             if (loc.query) {
-                loc.query.visitorIdNos = qlist;
-                toggled += qlist.length;
+                loc.query.visitorIdNos = renewList;
+                toggled += renewList.length;
             }
         } catch (e) {
             console.warn('   [ConfigStore] hydrate ' + locKey + ' 失败，保留代码配置：' + e.message);
@@ -363,7 +419,8 @@ module.exports = {
     savePerson,
     loadEnabled, loadDisabled, setPersonEnabled, savePersonOrder, removePerson, findReceptionist, getPerson,
     loadQueryList, saveQueryList,
-    loadRenewList, setPersonRenew, saveRenewList,
+    loadVqList, setPersonVq, saveVqList,
+    loadRenewList, loadRenewOrdered, setPersonRenew, saveRenewList,
     baseVisitorNos,
     getMeta, setMeta
 };

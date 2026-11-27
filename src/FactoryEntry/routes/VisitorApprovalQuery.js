@@ -1,17 +1,42 @@
 // 访客通：路由接口（纯前后端分离：后端只出 JSON，前端自行渲染）
 const express = require('express');
 const CONFIGS = require('../config/VisitorApprovalQuery');
+const configStore = require('../service/ConfigStore');
 const { getBeijingDayId, getBeijingTimeStr, getFormattedDate, getHeaders, fetchPersonData } = require('../service/VisitorApprovalQuery');
 
 const router = express.Router();
 
+// 访客通代码(厂区) → 配置管理里的厂区键
+const VQ_LOC = { A08: 'PengDing', Q01: 'LiDing' };
+
+// 🌟 访客通名单以数据库为准（FeVq，配置管理页的「是否查询」开关）
+//    与「是否续期」完全无关：续期开关不影响这里，这里也不影响出单
+//    库里读不到时回退到代码里的名单，保证服务照常
+const getVqIds = async (qLoc) => {
+    const pLoc = VQ_LOC[qLoc];
+    if (pLoc) {
+        try {
+            const ids = await configStore.loadVqList(pLoc);
+            if (Array.isArray(ids) && ids.length) return ids;
+        } catch (e) {
+            console.warn('   [访客通] 读取库名单失败，回退代码名单：' + e.message);
+        }
+    }
+    const cfg = CONFIGS[qLoc];
+    return (cfg && Array.isArray(cfg.visitorIdNos)) ? cfg.visitorIdNos.slice() : [];
+};
+
 // 厂区配置接口：供前端静态页面获取 [鹏鼎 A08] / [礼鼎 Q01] 的 title + 人员列表
-router.get('/visitor-config', (req, res) => {
-    const configs = {
-        'A08': { title: CONFIGS['A08'].title, ids: CONFIGS['A08'].visitorIdNos },
-        'Q01': { title: CONFIGS['Q01'].title, ids: CONFIGS['Q01'].visitorIdNos }
-    };
-    res.json(configs);
+router.get('/visitor-config', async (req, res) => {
+    try {
+        const configs = {};
+        for (const qLoc of Object.keys(CONFIGS)) {
+            configs[qLoc] = { title: CONFIGS[qLoc].title, ids: await getVqIds(qLoc) };
+        }
+        res.json(configs);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
 });
 
 // 卡片数据 API：返回纯 JSON（人员完整数据），前端自行拼卡片 HTML
@@ -41,7 +66,8 @@ router.get('/visitor-status-Wechat', async (req, res) => {
     let outputLines = [`[${loc}] 🕒 ${getBeijingTimeStr()}`];
 
     try {
-        const decodedIds = config.visitorIdNos.map(encoded => Buffer.from(encoded, 'base64').toString('utf-8'));
+        const vqIds = await getVqIds(loc);
+        const decodedIds = vqIds.map(encoded => Buffer.from(encoded, 'base64').toString('utf-8'));
         const promises = decodedIds.map(id => fetchPersonData(id, headers, todayDayId, config.regPerson, config.acToken));
         const results = await Promise.all(promises);
 
