@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#eef1f6">
     <title>人员配置生成器</title>
     <link rel="stylesheet" href="/lib/css/bootstrap.min.css">
     <style>
@@ -153,11 +154,11 @@
             </label>
             <label class="fld">
                 <span>证件号码 <b class="req">*</b></span>
-                <input id="idNo" type="text" placeholder="身份证号 / 护照号 / 台胞证号" autocomplete="off">
+                <input id="idNo" type="text" placeholder="身份证号 / 护照号 / 台胞证号" autocomplete="off" autocapitalize="off" spellcheck="false">
             </label>
             <label class="fld">
                 <span>联系方式 <b class="req">*</b></span>
-                <input id="phone" type="text" placeholder="手机号" autocomplete="off">
+                <input id="phone" type="tel" inputmode="tel" placeholder="手机号" autocomplete="tel">
             </label>
             <label class="fld">
                 <span>厂区 <b class="req">*</b></span>
@@ -195,7 +196,9 @@
         </div>
     </div>
 
+    <div class="cta">
     <button id="genBtn" class="btn-gen">⚙️ 生成配置代码</button>
+    </div>
 
     <style>
     /* 顶部标签页 */
@@ -1412,5 +1415,155 @@ function switchPane(btn) {
     };
 })();
 </script>
+<style>
+/* ==========================================================
+   窄屏适配（≤720px，与「配置管理」页同一断点）
+   桌面观感不动，只在窄屏重排：分段控件粘顶、16px 输入
+   （iOS 聚焦不再整页放大）、主按钮吸底、附件行自动换行
+   ========================================================== */
+:root { --bg: #f5f7fb; }
+
+/* 修：标签栏粘顶时背景和页面不一致，露出一条灰带 */
+.b-tabs { background: var(--bg); }
+#outCard { scroll-margin-top: 72px; }
+
+/* 触屏基础：去掉点击蓝框与双击缩放等待 */
+html { -webkit-tap-highlight-color: transparent; }
+button, .pick, .btn-gen, .btn-save, .rec-btn, .del, .btn-home, .btn-copy { touch-action: manipulation; }
+a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+    .tab-pane.active { animation: none; }
+}
+
+@media (max-width: 720px) {
+    /* ---------- 骨架 ---------- */
+    body { background: #eef1f6; }
+    .wrap { padding: 6px 12px calc(92px + env(safe-area-inset-bottom)); }
+    [id] { scroll-margin-top: 68px; }
+
+    .topbar { gap: 10px; padding: 2px 0 10px; }
+    .btn-home { min-height: 34px; padding: 0 11px; font-size: 12.5px; border-radius: 9px; flex: 0 0 auto; }
+    .ttl { font-size: 16.5px; letter-spacing: .2px; min-width: 0; }
+    .sub { font-size: 12.5px; line-height: 1.65; margin-top: 2px; }
+
+    /* 首屏别被提示条吃掉 */
+    .safe {
+        font-size: 12.5px !important; line-height: 1.62 !important;
+        padding: 10px 12px !important; margin-bottom: 12px !important; border-radius: 11px !important;
+    }
+
+    /* ---------- 标签栏：粘顶分段条 ---------- */
+    .b-tabs {
+        gap: 6px; margin: 0 -12px 12px; padding: 8px 12px;
+        background: rgba(238, 241, 246, .95);
+        -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+        border-bottom: 1px solid rgba(22, 32, 44, .06);
+    }
+    .b-tab { min-height: 40px; padding: 9px 4px; font-size: 13px; border-radius: 9px; background: #e4e9f1; }
+    .b-tab.active { background: #2563eb; }
+
+    /* ---------- 卡片与字段 ---------- */
+    .card { padding: 14px 14px 15px; border-radius: 13px; margin-bottom: 11px; }
+    .card-h { font-size: 15px; margin-bottom: 12px; }
+    .card-h span[style] { font-size: 12px !important; }
+    .grid2 { gap: 11px; }
+    .fld { gap: 5px; }
+    .fld > span { font-size: 12.5px; color: #5b6673; }
+    .fld input, .fld select {
+        height: 46px; padding: 0 12px; font-size: 16px;
+        border-color: #dbe2ec; background: #f8fafc; border-radius: 10px;
+    }
+    .fld select { padding-right: 34px; }
+    .hint { font-size: 12.5px; line-height: 1.72; margin-top: 10px; }
+
+    /* ---------- 附件槽位 ---------- */
+    .drop { padding: 10px 11px; border-radius: 11px; background: #f8fafc; border-color: #d5dde8; }
+    .drop-h { gap: 8px; margin-bottom: 6px; }
+    .drop-t { font-size: 13.5px; flex: 1 1 auto; min-width: 0; line-height: 1.45; }
+    .drop-t small { margin-left: 4px; font-size: 12px; }
+    .pick { min-height: 40px; min-width: 88px; padding: 0 13px; font-size: 13px; border-radius: 9px; flex: 0 0 auto; }
+
+    /* 文件名单独占一行，不再和状态挤成一坨 */
+    .file-row { flex-wrap: wrap; row-gap: 5px; font-size: 12.5px; padding: 7px 9px; }
+    .file-name { flex: 1 1 100%; white-space: normal; word-break: break-all; }
+    .thumb { width: 36px; height: 36px; margin-left: 6px; }
+    .view-link { margin-left: 8px; }
+    .del { margin-left: 6px; font-size: 17px; padding: 0 6px; }
+
+    /* ---------- 主按钮吸底 ---------- */
+    .cta {
+        position: sticky; bottom: 0; z-index: 60;
+        margin: 0 -12px -92px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+        background: rgba(238, 241, 246, .9);
+        -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+        border-top: 1px solid rgba(22, 32, 44, .07);
+    }
+    .btn-gen { min-height: 52px; font-size: 16.5px; border-radius: 13px; }
+
+    /* ---------- 单独存接待人 / 代码转配置 ---------- */
+    .rec-form { padding: 2px 0 0; }
+    .save-box { margin-top: 12px; padding: 13px 0 0; }
+    .rec-row { gap: 8px; margin-bottom: 9px; }
+    .rec-lb { flex: 0 0 64px; font-size: 12.5px; white-space: nowrap; }
+    .rec-row input, .rec-row select { font-size: 16px; padding: 10px 11px; border-radius: 9px; min-width: 0; }
+    .rec-row select { flex: 1 1 0; }
+    .rec-row input[style] { max-width: none !important; flex: 1 1 0; }
+    .rec-btn { min-height: 40px; padding: 0 13px; font-size: 13px; border-radius: 9px; }
+    .rec-row .rec-btn { align-self: stretch; }
+    .rec-info { padding-left: 0; font-size: 12.5px; line-height: 1.66; }
+
+    /* 勾选项：文字正常换行，方框绝对定位 */
+    .save-chk { display: block; position: relative; padding-left: 26px; font-size: 12.5px; line-height: 1.62; margin: 11px 0; }
+    .save-chk input { position: absolute; left: 0; top: 2px; width: 18px; height: 18px; margin: 0; accent-color: #2563eb; }
+    .save-warn { font-size: 12px; }
+    .save-danger { font-size: 12.5px; padding: 10px 11px; border-radius: 9px; }
+    .btn-save { min-height: 48px; font-size: 15px; border-radius: 10px; }
+    .save-msg { font-size: 12.5px; line-height: 1.65; }
+
+    .parse-ta { font-size: 16px; min-height: 130px; border-radius: 10px; line-height: 1.55; }
+
+    /* ---------- 生成的代码 ---------- */
+    .out-h { gap: 10px; }
+    .btn-copy { min-height: 38px; padding: 0 14px; font-size: 13px; border-radius: 9px; }
+    .btn-copy.sm { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
+    .snip-h { flex-wrap: wrap; gap: 8px; font-size: 12.5px; line-height: 1.5; }
+    .snip-h .btn-copy { margin-left: auto; }
+    .warn { font-size: 12.5px; line-height: 1.62; padding: 10px 11px; }
+
+    /* 代码块：断行而不是断词 */
+    pre#codeBox, .snippet pre.vline {
+        white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;
+        font-size: 11.5px; line-height: 1.75; padding: 12px; border-radius: 9px;
+    }
+    pre#codeBox { max-height: 46vh; }
+
+    /* 解析结果：三列挤不下 → 隐掉"组件"列，值列可换行 */
+    .parse-result { font-size: 12.5px; }
+    .parse-result table { table-layout: fixed; }
+    .parse-result th, .parse-result td { padding: 7px 8px; font-size: 12.5px; vertical-align: top; word-break: break-word; }
+    .parse-result th:nth-child(2), .parse-result td:nth-child(2) { display: none; }
+    .parse-result td:first-child { width: 88px; }
+    .parse-thumb { max-width: 132px; max-height: 96px; border-radius: 7px; }
+    .file-link { max-width: 100%; font-size: 12.5px; }
+
+    .toast {
+        left: 12px; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom));
+        transform: none; text-align: center; font-size: 13px;
+    }
+}
+
+@media (max-width: 380px) {
+    .wrap { padding-left: 10px; padding-right: 10px; }
+    .thumb { width: 32px; height: 32px; }
+    .file-row { column-gap: 8px; }
+    .del { margin-left: auto; }
+    .st-ok, .st-err, .st-wait { font-size: 12px; }
+    .rec-lb { flex-basis: 56px; }
+    .ttl { font-size: 15.5px; }
+    .b-tabs { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
+    .cta { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
+}
+</style>
 </body>
 </html>
