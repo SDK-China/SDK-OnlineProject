@@ -76,14 +76,21 @@ function renderDebugContent(data) {
                 <div class="stat-item"><div class="stat-val">${stats.noData}</div>查询无记录</div>
             </div>
             <div class="table-wrapper">
-                <table>
-                    <thead><tr><th>姓名/轨迹</th><th>有效期止</th><th>状态</th></tr></thead>
+                <table class="person-table">
+                    <thead><tr><th style="width:150px">姓名</th><th>由谁接 · 有效期止 · 状态 · 规则</th></tr></thead>
                     <tbody>
-                        ${realPlan.summary.map(item => `<tr>
-                            <td><strong>${item.name}</strong><br><span style="font-size:0.7rem;color:#999">${item.idMask}</span></td>
-                            <td>${item.lastDate}</td>
-                            <td><span class="status-badge ${item.class}">${item.status}</span>${item.customHtml ? item.customHtml : ''}</td>
-                        </tr>`).join('')}
+                        ${(realPlan.summaryByPerson || realPlan.summary || []).map(p => {
+                            const tracks = p.tracks || [{ recName: p.recName || '-', lastDate: p.lastDate, status: p.status, class: p.class, ruleText: p.ruleText || '' }];
+                            return `<tr>
+                            <td><strong>${p.name}</strong><br><span class="id-mask">${p.idMask}</span></td>
+                            <td>${tracks.map(t => `<div class="track-line">
+                                <span class="track-rec">${t.recName || '未指定'}</span>
+                                <span class="track-date">${t.lastDate}</span>
+                                <span class="status-badge ${t.class}">${t.status}</span>
+                                <span class="track-rule">${t.ruleText || ''}</span>
+                            </div>`).join('')}</td>
+                        </tr>`;
+                        }).join('')}
                     </tbody>
                 </table>
             </div>
@@ -126,9 +133,14 @@ function renderDebugContent(data) {
         </div>
 
         <div class="panel" style="border-top: 4px solid #9333ea;">
-            <h2>🔮 全员无记录模拟 (Force Sync)</h2>
-            <p style="font-size:0.8rem; color:#666; margin-bottom:10px;">假设数据库清空，系统将从“今天”开始生成完整对齐计划。（此区域仅为逻辑验证，不受熔断影响）</p>
-            ${renderRequests(simulatedPlan.requests, loc)}
+            <details class="sim-box">
+                <summary>
+                    <span>🔮 全员无记录模拟 (Force Sync)</span>
+                    <span class="sim-count">${simulatedPlan.requests.length} 个包</span>
+                </summary>
+                <p style="font-size:0.8rem; color:#666; margin:10px 0;">假设数据库清空，系统将从"今天"开始生成完整对齐计划。（此区域仅为逻辑验证，不受熔断影响）</p>
+                ${renderRequests(simulatedPlan.requests, loc)}
+            </details>
         </div>
     `;
 }

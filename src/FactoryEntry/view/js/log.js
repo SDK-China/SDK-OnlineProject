@@ -2,6 +2,14 @@
 let allLogs = [];
 let selectedLogs = new Set();
 
+// HTML 转义：IP / User-Agent 这些都来自请求头，属于外部可控内容，
+// 直接塞进 innerHTML 会形成存储型 XSS，这里必须转义后再渲染。
+function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
+
 function toggleLogSelect(e, key) {
     e.stopPropagation();
     if (e.target.checked) selectedLogs.add(key);
@@ -345,6 +353,17 @@ function renderLogs() {
         if (log.action === "UI生成") badgeClass = "log-badge log-badge-ui";
         if (log.action === "手动发送") badgeClass = "log-badge log-badge-manual";
 
+        // 操作人信息（老日志没有这个字段，就不显示）
+        const op = log.operator || null;
+        const opLine = op
+            ? '<div class="text-muted mt-1" style="font-size:.72rem;line-height:1.5">'
+              + '👤 ' + (op.type === 'system' ? '系统自动' : '网页操作')
+              + ' · 🌐 ' + escHtml(op.ip || '未知IP')
+              + (op.ua ? ' · 🖥 ' + escHtml(String(op.ua).slice(0, 46)) + '…' : '')
+              + (op.referer ? '<br>↩ 来源 ' + escHtml(String(op.referer).slice(0, 80)) : '')
+              + '</div>'
+            : '';
+
         return `
         <div class="card shadow-sm border overflow-hidden position-relative">
             <div class="card-body py-3 d-flex align-items-start gap-3 log-card" onclick="toggleDetails(${i})">
@@ -359,6 +378,7 @@ function renderLogs() {
                         ${packetBadgeHtml(log.packetType)}
                     </div>
                     <div class="text-secondary small text-truncate">${log.summary}</div>
+                    ${opLine}
                 </div>
                 <button onclick="deleteSingle(event, '${log.key}')" class="btn btn-sm btn-light text-danger position-absolute top-0 end-0 m-2" title="删除此记录">🗑️</button>
             </div>

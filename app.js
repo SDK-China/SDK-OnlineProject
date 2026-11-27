@@ -1,3 +1,10 @@
+// --- 消除 Node DEP0044 废弃警告 ---
+// form-data@4.0.0 的 append() 每次都会调用已废弃的 util.isArray，控制台会打印
+// "(node:xxx) [DEP0044] DeprecationWarning: The `util.isArray` API is deprecated"。
+// Node 内部 util.isArray 的实现就是 (obj) => Array.isArray(obj)，这里等价替换，行为完全一致，
+// 只是不再打印该警告。必须放在所有模块 require 之前，且不影响任何报文内容。
+require('util').isArray = Array.isArray;
+
 require('./lib/env');                                    //数据库 (集中加载 .env，见 lib/env.js)
 const express = require('express'); // 关键修正：必须引入 express
 const cors = require('cors');
@@ -20,6 +27,7 @@ app.use('/FactoryEntry/Query', express.static(path.join(__dirname, 'src/FactoryE
 app.use('/FactoryEntry/Log', express.static(path.join(__dirname, 'src/FactoryEntry/view/log')));
 app.use('/FactoryEntry/assets', express.static(path.join(__dirname, 'src/FactoryEntry/view')));
 app.use('/FactoryEntry/Builder', express.static(path.join(__dirname, 'src/FactoryEntry/view/builder')));
+app.use('/FactoryEntry/Admin', express.static(path.join(__dirname, 'src/FactoryEntry/view/admin')));
 
 // --- 路由注册 (按大类挂载) ---
 
@@ -29,6 +37,7 @@ app.use('/FactoryEntry/Query', require('./src/FactoryEntry/routes/VisitorApprova
 app.use('/FactoryEntry/Construction', require('./src/FactoryEntry/routes/WeChatAutoReq'));   // 施工报备文字
 app.use('/FactoryEntry/Log', require('./src/FactoryEntry/routes/LogViewer'));                // 访客入厂日志
 app.use('/FactoryEntry/Builder', require('./src/FactoryEntry/routes/PersonConfigBuilder'));   // 人员配置生成器
+app.use('/FactoryEntry/Admin', require('./src/FactoryEntry/routes/ConfigAdmin'));             // 配置管理（人员/接待人总览）
 
 // 转链大类
 app.use('/YunZhongKe', require('./src/YunZhongKe/routes/YunZhongKe'));   // 云中客转链

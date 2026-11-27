@@ -1,0 +1,427 @@
+{
+  "PengDing": {
+    "receptionists": {
+      "61908845": {
+        "receptionistName": "李泊绪",
+        "receptionDepartment": "QA01測試組",
+        "receptionistPhone": "15133557787",
+        "visitReason": "Gats7755/M6电测设备的维护与保养和治具维修工作",
+        "renewThreshold": 7,
+        "renewDays": 15
+      },
+      "62090782": {
+        "receptionistName": "曹斗",
+        "receptionDepartment": "QA08設備五課",
+        "receptionistPhone": "17303358689",
+        "visitReason": "M6/M1电测设备维护与保养/治具维修",
+        "renewThreshold": 2,
+        "renewDays": 7
+      },
+      "A2451885": {
+        "receptionistName": "张凯",
+        "receptionDepartment": "QA01工程技術五課",
+        "receptionistPhone": "15032303506",
+        "visitReason": "Gats7755/M6电测设备的维护与保养和治具维修工作",
+        "renewThreshold": 2,
+        "renewDays": 7
+      },
+      "A2449801": {
+        "receptionistName": "龚旭明",
+        "receptionDepartment": "QA01設備五課",
+        "receptionistPhone": "17703340319",
+        "visitReason": "Gats7755/M6电测设备的维护与保养和治具维修工作",
+        "renewThreshold": 2,
+        "renewDays": 7
+      },
+      "A2319601": {
+        "receptionistName": "赵海富",
+        "receptionDepartment": "QA01設備五課",
+        "receptionistPhone": "17643042011",
+        "visitReason": "Gats7755/M6电测设备的维护与保养和治具维修工作",
+        "renewThreshold": 2,
+        "renewDays": 7
+      },
+      "F7049952": {
+        "receptionistName": "付英丽",
+        "receptionDepartment": "夾治具設計組",
+        "receptionistPhone": "13333283801",
+        "visitReason": "CCD电测机台治具的维修与保养...",
+        "renewThreshold": 2,
+        "renewDays": 7
+      },
+      "F7086404": {
+        "receptionistName": "王永吉",
+        "receptionDepartment": "品檢組",
+        "receptionistPhone": "13323288373",
+        "visitReason": "CCD电测机台测试软件进行日常维护",
+        "renewThreshold": 2,
+        "renewDays": 7
+      },
+      "H0331026": {
+        "receptionistName": "邢海民",
+        "receptionDepartment": "衝型品檢",
+        "receptionistPhone": "16630522991",
+        "visitReason": "CCD电测机台测试软件进行日常维护",
+        "renewThreshold": 2,
+        "renewDays": 7
+      }
+    },
+    "customReceptionists": {
+      "MTMwMzIzMTk4NjAyMjgwODFY": {
+        "receptionistId": "61908845",
+        "receptionists": [
+          "F7086404"
+        ],
+        "keepNormal": true
+      },
+      "MTMwMzIyMTk4ODA2MjQyMDE4": {
+        "receptionistId": "61908845",
+        "receptionists": [
+          "F7086404"
+        ],
+        "keepNormal": true
+      },
+      "MTMwNDI1MTk4OTA4MjkwMzE0": {
+        "receptionistId": "61908845",
+        "keepNormal": true
+      },
+      "MTMxMTIxMTk4OTAxMDU1MDEx": {
+        "receptionistId": "61908845",
+        "keepNormal": true
+      },
+      "MjMwMjMwMjAwMzAxMDEyMTM1": {
+        "receptionistId": "61908845",
+        "keepNormal": true
+      },
+      "NDIxMjIyMTk5MDAzMTQwMTEz": {
+        "receptionistId": "61908845",
+        "keepNormal": false
+      },
+      "MjMxMTgxMTk5NTA0MjAxNTE4": {
+        "receptionistId": "61908845",
+        "keepNormal": true
+      },
+      "NDEwMjI0MjAwNDExMDUyMzEw": {
+        "receptionistId": "61908845",
+        "keepNormal": true
+      },
+      "MzMwNDgyMTk5MzA3MDUyNDMy": {
+        "receptionistId": "61908845",
+        "keepNormal": false
+      },
+      "MzMwNDgyMTk5NDA0MTcyNzE5": {
+        "receptionistId": "61908845",
+        "keepNormal": false
+      },
+      "MTMwMzIzMTk5MDAzMDc2NDE2": {
+        "receptionistId": "F7086404",
+        "keepNormal": false
+      },
+      "MTMwMzIzMTk5ODAyMjY1NjE5": {
+        "receptionistId": "F7086404",
+        "keepNormal": false
+      },
+      "MTMwMzIzMTk5MjEyMTY2NDM0": {
+        "receptionistId": "61908845",
+        "keepNormal": false
+      },
+      "MzAyNDE4OTA=": {
+        "receptionistId": "F7086404",
+        "receptionists": [
+          "61908845"
+        ],
+        "keepNormal": true
+      },
+      "MDk3NTg1NDc=": {
+        "receptionistId": "F7086404",
+        "receptionists": [
+          "61908845"
+        ],
+        "keepNormal": true
+      },
+      "NDEwNDIzMTk4OTA3MjIxNTMw": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDIyMzI2MTk5NTA0Mjg2NDEx": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MjEwMTEyMTk4MzA3MDQwMjMx": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDEwOTIzMTk4ODA3MTkxMDFY": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NTExNTI1MTk5MzA1MTAxNjE5": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MzMwNjAyMTk5ODEwMjkyNTEy": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MDczOTM0Njc=": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDEyNzIzMTk4NTA5MjIwODNY": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDExMzI0MjAwMzEyMjUyNDFY": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDMyOTAxMTk4MjExMDUyMDE2": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "VE0xNjczNTg5": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "VFMwNjkzODk0": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MjMxMTgxMTk5NjA5MTgxODMy": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTAyNDE5NDY=": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MzMwNzI3MTk4MjEwMjkxNjQ1": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDEzMDI2MTk4ODEyMDUzMzUx": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MDMwNzE3Njg=": {
+        "receptionistId": "62090782",
+        "receptionists": [],
+        "keepNormal": false
+      }
+    },
+    "normalReceptionistId": "62090782",
+    "queryVisitorIdNos": [
+      "MTMwMzIzMTk4NjAyMjgwODFY",
+      "MTMwMzIyMTk4ODA2MjQyMDE4",
+      "MjMwMjMwMjAwMzAxMDEyMTM1",
+      "MTMxMTIxMTk4OTAxMDU1MDEx",
+      "MTMwNDI1MTk4OTA4MjkwMzE0",
+      "MjMxMTgxMTk5NTA0MjAxNTE4",
+      "MjMxMTgxMTk5NjA5MTgxODMy",
+      "NDEwMjI0MjAwNDExMDUyMzEw",
+      "MzMwNDgyMTk5MzA3MDUyNDMy",
+      "MzMwNDgyMTk5NDA0MTcyNzE5",
+      "MTMwMzIzMTk5MDAzMDc2NDE2",
+      "MTMwMzIzMTk5ODAyMjY1NjE5",
+      "NDEzMDI2MTk4ODEyMDUzMzUx",
+      "MTMwMzIzMTk5MjEyMTY2NDM0"
+    ]
+  },
+  "LiDing": {
+    "receptionists": {
+      "L2400958": {
+        "receptionistName": "孔寻出",
+        "receptionDepartment": "CSP研發部",
+        "receptionistPhone": "13313343902",
+        "visitReason": "配合厂内做工艺参数测试",
+        "renewThreshold": 2,
+        "renewDays": 7
+      }
+    },
+    "customReceptionists": {
+      "MDYyNDg5MDE=": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "SzEzOTMxMihBKQ==": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "WjkwOTQwMSg3KQ==": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MDU4NDMzNDg=": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwMzIzMTk4OTA5MDQ2NDEx": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwMzIzMjAwMzEyMDc1NjE1": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MjExNDAyMTk5MTAzMjkxODEy": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDIxMTgxMTk5MDAxMTc2MzFY": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NTIyNzMxMjAwMDAxMTAzNjEx": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTIwNDUxOTI=": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwMzIzMTk5MDAzMDc2NDE2": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwNjM0MTk5OTEyMjAwMDEw": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MjMwMjMwMjAwMzAxMDEyMTM1": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDUwMjIxMTk4OTA0MDUyNDNY": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MDg5NjQ3MzI=": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTE2ODkyOTE=": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDExNTI0MjAwNTEyMTA3NjU2": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDQxNDgxMTk4ODAzMTYwODky": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwMzIxMjAwMjA0MTY2MjE4": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwMzIzMjAwNDA5MTc1NjEy": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDMxMjIyMTk5NzEyMDUzMzEz": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDQwOTgyMTk5NzEwMDgyNTk3": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MDcyMjg1Nzc=": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwMzIzMTk5ODA2MTQxMDU4": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwMzIxMTk5NjExMDk5MDM3": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwMzIzMTk5MjEyMTY2NDM0": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDIyMzI2MTk5NTA0Mjg2NDEx": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwNTI5MjAwMTA4MjU0OTE0": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "MTMwNTM0MjAwMzA1MDgwNzE1": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NDQwMTgxMTk5ODA4MTczMDE2": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      },
+      "NTMyNDY5ODc0": {
+        "receptionistId": "L2400958",
+        "receptionists": [],
+        "keepNormal": false
+      }
+    },
+    "normalReceptionistId": "",
+    "queryVisitorIdNos": [
+      "MDU4NDMzNDg=",
+      "NDMxMjIyMTk5NzEyMDUzMzEz",
+      "NTIyNzMxMjAwMDAxMTAzNjEx",
+      "NDUwMjIxMTk4OTA0MDUyNDNY",
+      "WjkwOTQwMSg3KQ==",
+      "NDQxNDgxMTk4ODAzMTYwODky",
+      "MTMwNjM0MTk5OTEyMjAwMDEw",
+      "MTMwNTI5MjAwMTA4MjU0OTE0",
+      "MTMwNTM0MjAwMzA1MDgwNzE1"
+    ]
+  }
+}

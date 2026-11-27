@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>配置管理</title>
+    <link rel="stylesheet" href="/lib/css/bootstrap.min.css">
+    <link rel="stylesheet" href="/FactoryEntry/assets/css/admin.css">
+</head>
+<body class="bg-light">
+
+<nav class="navbar navbar-expand navbar-light bg-white shadow-sm mb-4">
+    <div class="container justify-content-center">
+        <ul class="nav nav-pills gap-1">
+            <li class="nav-item"><a class="nav-link" href="/">🏠 首页</a></li>
+            <li class="nav-item"><a class="nav-link" href="/FactoryEntry/Report/debug.html">🔧 报备调试</a></li>
+            <li class="nav-item"><a class="nav-link" href="/FactoryEntry/Report/auto.html">🚀 自动续期</a></li>
+            <li class="nav-item"><a class="nav-link" href="/FactoryEntry/Query/visitor.html">👥 访客通</a></li>
+            <li class="nav-item"><a class="nav-link" href="/FactoryEntry/Log/log.html">📊 日志</a></li>
+            <li class="nav-item"><a class="nav-link active" href="#">⚙️ 配置管理</a></li>
+        </ul>
+    </div>
+</nav>
+
+<div id="gate" class="gate">
+    <div class="gate-box">
+        <div class="gate-icon">🔐</div>
+        <h5>配置管理</h5>
+        <p class="gate-tip">请输入操作密码</p>
+        <input type="password" id="gatePwd" class="form-control" placeholder="操作密码" autocomplete="current-password"
+               onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin();}">
+        <div class="gate-err" id="gateErr"></div>
+        <button class="btn btn-primary w-100 mt-2" id="gateBtn" onclick="doLogin()">进入</button>
+    </div>
+</div>
+
+<div class="container pb-5" id="mainWrap" style="display:none">
+    <h1>配置管理 <span class="sub" id="loadingBar"></span></h1>
+
+    <div class="row g-2 mb-3" id="stats"></div>
+
+    <div class="tabs" id="tabs"></div>
+
+    <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
+        <input class="form-control adm-search" id="q" placeholder="搜姓名 / 证件号 / 接待人">
+        <span class="text-muted" style="font-size:.78rem">改完立即入库，下一次自动续期生效</span>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">接待人 <span class="sub">规则和事由写在这里，组内共用</span></div>
+        <div class="panel-body adm-scroll-sm">
+            <table class="adm-table" id="recTable"></table>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">人员 <span class="sub" id="pcount"></span></div>
+        <div class="panel-body adm-scroll">
+            <table class="adm-table" id="peopleTable"></table>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="dlg" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius:12px; overflow:hidden">
+            <div class="modal-header py-2"><h6 class="modal-title" id="dlgTitle"></h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body" id="dlgBody"></div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary btn-sm" id="dlgOk">保存</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="toast-container position-fixed bottom-0 start-50 translate-middle-x pb-3">
+    <div id="toastBox" class="toast align-items-center text-bg-dark border-0">
+        <div class="d-flex"><div class="toast-body" id="toastMsg"></div></div>
+    </div>
+</div>
+
+<script src="/lib/js/bootstrap.bundle.min.js"></script>
+<script>
+let DATA = null, CUR = null, KW = '', ADMIN_PWD = '';
+
+async function doLogin(){
+    const inp = document.getElementById('gatePwd');
+    const btn = document.getElementById('gateBtn');
+    const err = document.getElementById('gateErr');
+    const pwd = inp.value;
+    if(!pwd){ err.textContent = '请输入密码'; return; }
+    btn.disabled = true; btn.textContent = '验证中…'; err.textContent = '';
+    try{
+        const r = await fetch('/FactoryEntry/Admin/api/login', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pwd })
+        });
+        const j = await r.json();
+        if(!j.ok) throw new Error(j.msg || '密码错误');
+        ADMIN_PWD = pwd;
+        document.getElementById('gate').style.display = 'none';
+        document.getElementById('mainWrap').style.display = '';
+        load();
+    }catch(e){
+        err.textContent = e.message || '密码错误';
+        inp.value = ''; inp.focus();
+    }finally{
+        btn.disabled = false; btn.textContent = '进入';
+    }
+}
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function maskId(v){const s=String(v||'');return s.length>6?s.slice(0,4)+'********'+s.slice(-3):s;}
+function tip(msg,bad){
+    const t=document.getElementById('toastBox'),m=document.getElementById('toastMsg');
+    m.textContent=msg; t.className='toast align-items-center border-0 '+(bad?'text-bg-danger':'text-bg-dark');
+    bootstrap.Toast.getOrCreateInstance(t,{delay:2000}).show();
+}
+function busy(s){document.getElementById('loadingBar').textContent=s||'';}
+
+async function api(url,body){
+    const payload = body ? { pwd: ADMIN_PWD, ...body } : undefined;
+    const r=await fetch(url,payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:undefined);
+    const j=await r.json();
+    if(!j||!j.ok) throw new Error((j&&j.msg)||'请求失败');
+    return j;
+}
+
+async function load(){
+    busy('加载中…');
+    try{
+        const j=await api('/FactoryEntry/Admin/api/overview');
+        DATA=j.locs; CUR=(CUR&&DATA[CUR])?CUR:Object.keys(DATA)[0];
+        renderAll();
+    }catch(e){
+        document.getElementById('stats').innerHTML='<div class="col-12"><div class="stat-panel text-danger">加载失败：'+esc(e.message)+'</div></div>';
+    }finally{ busy(''); }
+}
+
+function renderAll(){renderStats();renderTabs();renderRec();renderPeople();}
+
+function renderStats(){
+    document.getElementById('stats').innerHTML=Object.keys(DATA).map(k=>{
+        const d=DATA[k];
+        const on=d.people.filter(p=>p.enabled).length;
+        const multi=d.people.filter(p=>p.assigned.length>1).length;
+        const none=d.people.filter(p=>p.assigned.length===0).length;
+        return '<div class="col-6 col-md-3"><div class="stat-panel">'
+            +'<div class="k">'+esc(d.title)+'</div>'
+            +'<div class="v">'+d.people.length+'<small> 人</small></div>'
+            +'<div class="m">参与续期 <b style="color:#059669">'+on+'</b> · 已关 <b style="color:#dc2626">'+(d.people.length-on)+'</b>'
+            +(multi?' · 多人接 '+multi:'')
+            +(none?' · <b style="color:#dc2626">无人接 '+none+'</b>':'')
+            +'</div></div></div>';
+    }).join('')
+    +'<div class="col-6 col-md-3"><div class="stat-panel"><div class="k">合计</div><div class="v">'
+    +Object.values(DATA).reduce((a,d)=>a+d.people.length,0)+'<small> 人</small></div>'
+    +'<div class="m">接待人 '+Object.values(DATA).reduce((a,d)=>a+d.receptionists.length,0)+' 位</div></div></div>';
+}
+
+function renderTabs(){
+    document.getElementById('tabs').innerHTML=Object.keys(DATA).map(k=>
+        '<button class="tab '+(k===CUR?'active':'')+'" onclick="CUR=\''+k+'\';renderAll()">'+esc(DATA[k].title)+'</button>').join('');
+}
+
+function renderRec(){
+    const d=DATA[CUR];
+    let h='<thead><tr><th>接待人</th><th class="hide-sm">工号</th><th class="hide-sm">部门</th><th>续期规则</th><th>事由</th><th>带人</th><th class="text-center">操作</th></tr></thead><tbody>';
+    if(!d.receptionists.length){h+='<tr><td colspan="7" class="adm-empty">该厂区还没有接待人</td></tr>';}
+    d.receptionists.forEach(r=>{
+        h+='<tr><td class="nm" data-label="接待人">'+esc(r.name||'(未命名)')+'</td>'
+          +'<td class="mono hide-sm" data-label="工号">'+esc(r.id)+'</td>'
+          +'<td class="hide-sm text-muted" style="font-size:.78rem" data-label="部门">'+esc(r.dept)+'</td>'
+          +'<td data-label="续期规则"><span class="pill '+(r.threshold!=null?'pill-blue':'pill-gray')+' edit" onclick="editRule(\''+esc(r.id)+'\')">'
+          +(r.threshold!=null?'≤'+r.threshold+' 天续 '+r.days+' 天':'跟随厂区 '+d.renewThreshold+'/'+d.renewDays)+'</span></td>'
+          +'<td style="max-width:280px" data-label="事由"><span class="edit" onclick="editReason(\''+esc(r.id)+'\')" title="'+esc(r.reason)+'">'
+          +(r.reason?esc(r.reason.length>28?r.reason.slice(0,28)+'…':r.reason):'<span class="text-muted">未填</span>')+'</span></td>'
+          +'<td data-label="带人">'+r.peopleCount+(r.peopleTotal>r.peopleCount?' <span class="text-muted" style="font-size:.72rem">/ '+r.peopleTotal+'</span>':'')+'</td>'
+          +'<td class="text-center" data-label="操作"><span class="del-btn" title="删除这个接待人" onclick="deleteRec(\''+esc(r.id)+'\')">🗑</span></td></tr>';
+    });
+    document.getElementById('recTable').innerHTML=h+'</tbody>';
+}
+
+function renderPeople(){
+    const d=DATA[CUR], kw=KW.trim().toLowerCase();
+    const list=d.people.filter(p=>!kw||[p.name,p.idNo,p.receptionistName].join(' ').toLowerCase().includes(kw));
+    document.getElementById('pcount').textContent='共 '+d.people.length+' 人'+(kw?'，匹配 '+list.length:'');
+    let h='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th><th class="text-center">参与续期</th><th class="text-center">操作</th></tr></thead><tbody>';
+    if(!list.length){h+='<tr><td colspan="6" class="adm-empty">没有匹配的人</td></tr>';}
+    list.forEach(p=>{
+        const chips = p.assigned.length
+            ? p.assigned.map(a=>'<span class="pill '+(a.known?'pill-blue':'pill-amber')+' mr-1" title="事由：'+esc(a.reason||'')+' | 规则 ≤'+a.threshold+'天续'+a.days+'天">'
+                +esc(a.name)+'<span class="chip-x" onclick="removeRec(\''+p.idBase64+'\',\''+esc(a.id)+'\')" title="取消这个接待人">×</span></span>').join(' ')
+            : '<span class="pill pill-red">还没人接</span>';
+        h+='<tr class="'+(p.enabled?'':'off')+'">'
+          +'<td class="nm" data-label="姓名">'+esc(p.name||'(未命名)')+'</td>'
+          +'<td class="mono hide-sm" data-label="证件号">'+esc(maskId(p.idNo))+'</td>'
+          +'<td style="max-width:420px" data-label="由谁接">'+chips
+          +' <span class="add-rec" onclick="addRec(\''+p.idBase64+'\')">+ 加人接</span></td>'
+          +'<td class="text-center" data-label="参与续期"><div class="form-check form-switch d-inline-block m-0">'
+          +'<input class="form-check-input" type="checkbox" role="switch"'+(p.enabled?' checked':'')
+          +' onchange="togglePerson(\''+p.idBase64+'\',this)"></div></td>'
+          +'<td class="text-center" data-label="操作"><span class="del-btn" title="删除这个人" onclick="deletePerson(\''+p.idBase64+'\')">🗑</span></td>'
+          +'</tr>';
+    });
+    document.getElementById('peopleTable').innerHTML=h+'</tbody>';
+}
+
+function curPerson(id){return DATA[CUR].people.find(p=>p.idBase64===id);}
+
+// ---------- 弹层 ----------
+function openDlg(title,bodyHtml,onOk){
+    document.getElementById('dlgTitle').textContent=title;
+    document.getElementById('dlgBody').innerHTML=bodyHtml;
+    const btn=document.getElementById('dlgOk');
+    btn.onclick=async()=>{ try{ await onOk(); }catch(e){ tip(e.message,1); } };
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('dlg')).show();
+}
+function closeDlg(){ bootstrap.Modal.getOrCreateInstance(document.getElementById('dlg')).hide(); }
+
+// ---------- 操作 ----------
+async function togglePerson(idBase64,el){
+    const p=curPerson(idBase64);
+    const nm = p ? p.name : '该员工';
+    var openToday = false;
+
+    if(el.checked){
+        if(!confirm('✅ 开启「'+nm+'」的参与续期？\n\n开启后，下一次自动续期会把他/她算进去。')) { el.checked=false; return; }
+        // 关键：新人没有历史记录，自动续期会走"追赶"逻辑；先开今天的单最稳
+        openToday = confirm('是否同时生成「今天」的入厂申请？\n\n⚠️ 这会真实提交一张访客单。\n\n'
+            + '「确定」= 现在就开今天的单（推荐：避免自动续期把新人当成"无记录"而触发追赶）\n'
+            + '「取消」= 不开，交给下次自动续期处理');
+    }else{
+        if(!confirm('⛔ 关闭「'+nm+'」的参与续期？\n\n关闭后，下一次自动续期不再包含他/她（已有单据不受影响）。')) { el.checked=true; return; }
+    }
+
+    try{
+        const j = await api('/FactoryEntry/Admin/api/toggle',{loc:CUR,idBase64,enabled:el.checked,openToday:openToday});
+        var m = el.checked ? '已开启' : '已关闭';
+        if(j.today && j.today.submitted){
+            m += ' · 今日开单(' + (j.today.date||'') + ')：' + (j.today.success ? '✅ 已提交' : '❌ ' + j.today.msg);
+        }
+        tip(m);
+        await load();
+    }catch(e){ el.checked=!el.checked; tip(e.message,1); }
+}
+
+function editRule(recId){
+    const d=DATA[CUR], r=d.receptionists.find(x=>x.id===recId); if(!r) return;
+    openDlg('修改「'+(r.name||recId)+'」的续期规则',
+        '<div class="mb-2"><label class="form-label small text-muted mb-1">剩几天开始续（门槛）</label>'
+        +'<input id="f_t" type="number" min="0" class="form-control form-control-sm" value="'+(r.threshold!=null?r.threshold:d.renewThreshold)+'"></div>'
+        +'<div class="mb-2"><label class="form-label small text-muted mb-1">一次续几天</label>'
+        +'<input id="f_d" type="number" min="1" class="form-control form-control-sm" value="'+(r.days!=null?r.days:d.renewDays)+'"></div>'
+        +'<div class="text-muted" style="font-size:.75rem">例：门槛 7、天数 15 → 余量 ≤7 天时一次性续 15 天。该接待人名下所有人共用。</div>',
+        async()=>{
+            const t=parseInt(document.getElementById('f_t').value,10);
+            const dd=parseInt(document.getElementById('f_d').value,10);
+            if(!isFinite(t)||!isFinite(dd)) return tip('请填写数字',1);
+            if(!confirm('确认把「'+(r.name||recId)+'」的规则改为：余量 ≤' + t + ' 天时续 ' + dd + ' 天？\n\n该接待人名下所有人共用这条规则，下一次续期生效。')) return;
+            await api('/FactoryEntry/Admin/api/receptionist',{loc:CUR,id:recId,patch:{renewThreshold:t,renewDays:dd}});
+            closeDlg(); tip('规则已保存'); await load();
+        });
+}
+
+function editReason(recId){
+    const r=DATA[CUR].receptionists.find(x=>x.id===recId); if(!r) return;
+    openDlg('修改「'+(r.name||recId)+'」的事由',
+        '<label class="form-label small text-muted mb-1">事由</label>'
+        +'<textarea id="f_r" class="form-control form-control-sm" rows="3">'+esc(r.reason||'')+'</textarea>'
+        +'<div class="text-muted mt-2" style="font-size:.75rem">会写进报文的「服务/事由描述」。该接待人名下所有人默认共用。</div>',
+        async()=>{
+            const v=document.getElementById('f_r').value.trim();
+            if(!confirm('确认把「'+(r.name||recId)+'」的事由改为：\n\n' + (v || '（空）') + '\n\n该接待人名下所有人共用这条事由，下一次续期生效。')) return;
+            await api('/FactoryEntry/Admin/api/receptionist',{loc:CUR,id:recId,patch:{visitReason:v}});
+            closeDlg(); tip('事由已保存'); await load();
+        });
+}
+
+async function saveAssign(idBase64, list){
+    try{
+        await api('/FactoryEntry/Admin/api/person/receptionists',{loc:CUR,idBase64,receptionists:list});
+        await load();
+    }catch(e){ tip(e.message,1); }
+}
+
+// 加一个人接
+function addRec(idBase64){
+    const p=curPerson(idBase64); if(!p) return;
+    const has=new Set(p.assignedIds);
+    const avail=DATA[CUR].receptionists.filter(r=>!has.has(r.id));
+    if(!avail.length) return tip('该厂区没有其他接待人了',1);
+    openDlg('给「'+p.name+'」加一个接待人',
+        '<div class="text-muted mb-2" style="font-size:.75rem">现在由：'+(p.assigned.length?p.assigned.map(a=>esc(a.name)).join('、'):'（没人接）')+'</div>'
+        +avail.map(r=>'<label class="d-flex align-items-center gap-2 p-2 border rounded mb-2" style="cursor:pointer">'
+            +'<input type="radio" name="newrec" value="'+esc(r.id)+'">'
+            +'<span><b>'+esc(r.name||r.id)+'</b> <span class="text-muted" style="font-size:.75rem">'+esc(r.dept||'')+'</span><br>'
+            +'<span class="text-muted" style="font-size:.72rem">事由：'+esc(r.reason||'未填')+' · ≤'+(r.threshold!=null?r.threshold:0)+'天续'+(r.days!=null?r.days:0)+'天</span></span></label>').join(''),
+        async()=>{
+            const sel=document.querySelector('input[name=newrec]:checked');
+            if(!sel) return tip('请选一个接待人',1);
+            const nm=(DATA[CUR].receptionists.find(x=>x.id===sel.value)||{}).name||sel.value;
+            if(!confirm('确认让「'+nm+'」也来接「'+p.name+'」？\n\n这会让该员工按新接待人额外生成一单，报文内容会随之变化。')) return;
+            await saveAssign(idBase64, [...p.assignedIds, sel.value]);
+            closeDlg(); tip('已添加接待人');
+        });
+}
+
+// 取消某个人接
+async function removeRec(idBase64, recId){
+    const p=curPerson(idBase64); if(!p) return;
+    const next=p.assignedIds.filter(x=>x!==recId);
+    if(!next.length && !confirm('取消后这个员工就没有接待人了，不会为他出单。确认？')) return;
+    await saveAssign(idBase64, next);
+    tip(next.length?'已取消这个接待人':'已清空，该员工当前不出单');
+}
+
+async function deletePerson(idBase64){
+    const p = curPerson(idBase64); if(!p) return;
+    if(!confirm('🗑 彻底删除「'+p.name+'」？\n\n'
+        + '会同时删掉：人员资料、接待人绑定、开关状态。\n'
+        + '已有的历史访客单不受影响，但系统以后不会再管理这个人。\n\n'
+        + '⚠️ 不可恢复。')) return;
+    const pwd = prompt('删除「'+p.name+'」需要再次输入密码：');
+    if(!pwd) return;
+    try{
+        const j = await api('/FactoryEntry/Admin/api/person/delete',{loc:CUR,idBase64,pwd});
+        tip('已删除「'+j.name+'」');
+        await load();
+    }catch(e){ tip(e.message,1); }
+}
+
+async function deleteRec(recId){
+    const r = DATA[CUR].receptionists.find(x=>x.id===recId); if(!r) return;
+    if(r.peopleTotal > 0){
+        tip('「'+(r.name||recId)+'」名下还有 '+r.peopleTotal+' 个人，先给他们换接待人再删', 1);
+        return;
+    }
+    if(!confirm('🗑 删除接待人「'+(r.name||recId)+'」？\n\n会从接待人库里删除姓名、部门、电话、事由和续期规则。\n⚠️ 不可恢复。')) return;
+    const pwd = prompt('删除接待人需要再次输入密码：');
+    if(!pwd) return;
+    try{
+        const j = await api('/FactoryEntry/Admin/api/receptionist/delete',{loc:CUR,id:recId,pwd});
+        tip('已删除接待人「'+j.name+'」');
+        await load();
+    }catch(e){ tip(e.message,1); }
+}
+
+document.getElementById('q').addEventListener('input',e=>{KW=e.target.value;renderPeople();});
+load();
+</script>
+</body>
+</html>

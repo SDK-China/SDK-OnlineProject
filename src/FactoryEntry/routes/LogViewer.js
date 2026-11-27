@@ -140,7 +140,7 @@ router.post('/api/log-batch', express.json(), async (req, res) => {
 // ==========================================
 router.post('/api/clear', express.json(), async (req, res) => {
     const { pwd } = req.body;
-    if (pwd !== '123123') return res.json({ success: false, msg: '密码错误，拒绝操作！' });
+    if (pwd !== '521520') return res.json({ success: false, msg: '密码错误，拒绝操作！' });
 
     try {
         const keys = await redis.keys('FactoryLog:*');
@@ -156,7 +156,7 @@ router.post('/api/clear', express.json(), async (req, res) => {
 // ==========================================
 router.post('/api/delete', express.json(), async (req, res) => {
     const { pwd, keys } = req.body;
-    if (pwd !== '123123') return res.json({ success: false, msg: '密码错误，拒绝操作！' });
+    if (pwd !== '521520') return res.json({ success: false, msg: '密码错误，拒绝操作！' });
     if (!keys || !Array.isArray(keys) || keys.length === 0) return res.json({ success: false, msg: '未提供要删除的记录！' });
 
     try {

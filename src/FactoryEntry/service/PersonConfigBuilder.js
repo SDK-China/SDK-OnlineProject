@@ -291,6 +291,11 @@ const buildEntry = async (payload) => {
     const socials = asList(payload.socialProof);
     const others = asList(payload.otherFiles);
 
+    // ⛔ 必填项缺失直接拒绝生成 —— 生成出来也提交不过，别让人白忙
+    if (!photos.length) throw new Error("免冠照片必填：请先上传 1 张 jpg/png 的免冠照片");
+    if (!idCards.length) throw new Error("证件照片必填：请先上传身份证/护照照片");
+    if (!socials.length) throw new Error("社保/在职证明必填：请先上传社保或在职证明");
+
     const lines = [];
 
     // 有效身份证件
@@ -347,11 +352,22 @@ const buildEntry = async (payload) => {
     // 顶格输出，不缩进（缩进进配置文件里看着更别扭，粘贴后自己对齐就行）
     const visitorLine = q(key) + ', // ' + name;
 
+    // 🌟 解析成真正的字段数组（给「直接存数据库」用）
+    //    lines 里含 decode("...") 表达式，不能 JSON.parse，交给 Function 求值
+    const decodeFn = (s) => Buffer.from(String(s), "base64").toString("utf8");
+    let entryArr = [];
+    try {
+        entryArr = new Function("decode", "return [" + lines.map(l => l.replace(/,\s*$/, "")).join(",") + "];")(decodeFn);
+    } catch (e) {
+        entryArr = [];
+    }
+
     return {
         key: key,
         name: name,
         idType: idType,
         phone: phone,
+        entry: entryArr,
         code: code,
         visitorLine: visitorLine,
         receptionist: rec.found ? rec.info : null,
@@ -360,9 +376,7 @@ const buildEntry = async (payload) => {
             getExistingKeys().has(key) ? "该证件号已存在于 PERSON_DB，直接粘贴会覆盖原有条目（确认是本人再做）" : "",
             recIdRaw && !rec.found ? "没查到接待人工号 " + recIdRaw + "（公司员工信息里没有），未带出接待人配置" : "",
             rec.found && rec.inLocal ? "接待人工号 " + rec.id + " 已在 receptionists 里，粘贴会覆盖原有配置（确认是同一人再做）" : "",
-            photos.length === 0 ? "免冠照片为空，提交时大概率会被表单校验拦下" : "",
-            idCards.length === 0 ? "证件照片为空，提交时大概率会被表单校验拦下" : "",
-            socials.length === 0 ? "社保/在职证明为空（若对方要求可后补）" : ""
+
         ].filter(Boolean)
     };
 };
@@ -557,6 +571,40 @@ const lookupReceptionist = async (raw) => {
     let info = null;
     let source = "";
 
+    // ① 先查数据库（1~2 次请求，最快，而且是"真相"）
+    let dbHit = null;
+    try {
+        const configStore = require("./ConfigStore");
+        const found = await configStore.findReceptionist(id);
+        if (found) {
+            dbHit = {
+                info: found.info,
+                locKey: found.loc,
+                locTitle: found.loc === 'PengDing' ? '鹏鼎 厂区' : (found.loc === 'LiDing' ? '礼鼎 厂区' : found.loc)
+            };
+        }
+    } catch (e) { /* 库挂了再退服务器 */ }
+
+    // ② 数据库里有 → 直接返回，不用再问服务器
+    if (dbHit) {
+        const d = dbHit.info || {};
+        return {
+            found: true,
+            id: d.receptionistId || id,
+            info: Object.assign({}, d, {
+                receptionistId: d.receptionistId || id,
+                source: "db",
+                loc: dbHit.locKey,
+                locTitle: dbHit.locTitle
+            }),
+            code: receptionistCode(d),
+            source: "db",
+            inLocal: true,
+            inDb: true
+        };
+    }
+
+    // ③ 数据库里没有 → 问公司员工信息（看是不是公司里的人，能不能新建）
     try {
         info = await lookupReceptionistRemote(id);
         if (info) source = "server";
@@ -564,17 +612,37 @@ const lookupReceptionist = async (raw) => {
         console.warn("   [接待人] 服务器查询失败：" + e.message + "（改用本地配置）");
     }
 
+    // 🌟 配置已经全部搬进数据库，代码里 receptionists 是空的，
+    //    所以事由/续期规则必须从 LOC_CONFIGS（水合后）补，不能只靠代码文本。
     if (!info) {
-        if (!local.found) return { found: false, id: id, info: null, code: "", source: "none", inLocal: false };
-        info = Object.assign({}, local.info, { source: "local" });
-        source = "local";
-    } else if (local.found) {
-        // 服务器只给姓名/部门/手机号，事由与续签参数从本地配置补
-        info.visitReason = local.info.visitReason || "";
-        info.renewThreshold = local.info.renewThreshold;
-        info.renewDays = local.info.renewDays;
-        info.locTitle = local.info.locTitle || "";
-        info.loc = local.info.loc || "";
+        if (dbHit) {
+            info = Object.assign({}, dbHit.info, { source: "db", loc: dbHit.locKey, locTitle: dbHit.locTitle });
+            source = "db";
+        } else if (!local.found) {
+            return { found: false, id: id, info: null, code: "", source: "none", inLocal: false };
+        } else {
+            info = Object.assign({}, local.info, { source: "local" });
+            source = "local";
+        }
+    } else {
+        // 服务器只给姓名/部门/手机号，事由与续签参数从数据库补（数据库没有再退回代码文本）
+        if (dbHit) {
+            // 以数据库为准（服务器接口的部门字段经常取不到，库里的才是准的）
+            info.receptionistName = dbHit.info.receptionistName || info.receptionistName || "";
+            info.receptionDepartment = dbHit.info.receptionDepartment || info.receptionistDepartment || "";
+            info.receptionistPhone = dbHit.info.receptionistPhone || info.receptionistPhone || "";
+            info.visitReason = dbHit.info.visitReason || info.visitReason || "";
+            info.renewThreshold = dbHit.info.renewThreshold;
+            info.renewDays = dbHit.info.renewDays;
+            info.loc = dbHit.locKey;
+            info.locTitle = dbHit.locTitle;
+        } else if (local.found) {
+            info.visitReason = local.info.visitReason || "";
+            info.renewThreshold = local.info.renewThreshold;
+            info.renewDays = local.info.renewDays;
+            info.locTitle = local.info.locTitle || "";
+            info.loc = local.info.loc || "";
+        }
     }
 
     if (!info.receptionistId) info.receptionistId = id;
@@ -584,7 +652,10 @@ const lookupReceptionist = async (raw) => {
         info: info,
         code: receptionistCode(info),
         source: source,
-        inLocal: local.found
+        // 🌟 inLocal 以前只看"代码文本里有没有"，配置全搬库后它永远是 false，
+        //    界面就会误报"不在库中"。现在改成"数据库里有 或 老代码文本里有"。
+        inLocal: !!(dbHit || local.found),
+        inDb: !!dbHit
     };
 };
 

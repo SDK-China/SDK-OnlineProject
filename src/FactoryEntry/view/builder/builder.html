@@ -129,12 +129,19 @@
     </div>
 
     <div class="safe">
-        🔒 本工具只做「文件上传」「工号查询」和「代码生成」，<b>不会向服务器提交任何申请</b>；
-        表单的提交接口全程未被调用，不会产生新的访客单据。
+        🔒 「上传证件」「查工号」「生成代码」都<b>不会发包</b>；
+        <b>只有</b>勾选「同时生成今天的入厂申请」并点「保存到数据库」时，才会真实提交一张访客单。
     </div>
 
+    <div class="b-tabs">
+        <button type="button" class="b-tab active" data-pane="pane1" onclick="switchPane(this)">录入人员</button>
+        <button type="button" class="b-tab" data-pane="pane2" onclick="switchPane(this)">单独存接待人</button>
+        <button type="button" class="b-tab" data-pane="pane3" onclick="switchPane(this)">代码转配置</button>
+    </div>
+
+    <div id="pane1" class="tab-pane active">
     <div class="card">
-        <div class="card-h">① 人员资料</div>
+        <div class="card-h">人员资料</div>
         <div class="grid2">
             <label class="fld">
                 <span>姓名 <b class="req">*</b></span>
@@ -152,9 +159,13 @@
                 <span>联系方式 <b class="req">*</b></span>
                 <input id="phone" type="text" placeholder="手机号" autocomplete="off">
             </label>
+            <label class="fld">
+                <span>厂区 <b class="req">*</b></span>
+                <select id="saveLoc"><option value="PengDing">鹏鼎</option><option value="LiDing">礼鼎</option></select>
+            </label>
             <label class="fld wide">
-                <span>接待人工号 <span class="opt">选填</span></span>
-                <input id="recId" type="text" placeholder="如 A2449801 或 61990414，填了自动带出姓名 / 部门 / 手机号" autocomplete="off">
+                <span>由谁接（接待人） <b class="req">*</b></span>
+                <select id="recId"><option value="">加载中…</option></select>
             </label>
         </div>
 
@@ -171,13 +182,13 @@
 
         <div class="hint">
             区号固定为 +86（与现有全部人员配置一致）。证件号码会自动转成 Base64 并写成 decode("...")。<br>
-            接待人工号选填：填了会直接把工号发给公司服务器查（就是访客表单里「接待人工号」失焦那一刻发的同一个请求），
-            姓名 / 部门 / 手机号自动带出；事由与续签参数服务器不给，配置里有人就用配置的，没有就默认「设备维护与保养 / 剩 2 天续 7 天」。
+            接待人必填：先选「厂区」，再从接待人下拉里选具体的人（下拉会跟着厂区变）。
+            他决定这一单「由谁接」，事由和续期规则都跟着接待人走。
         </div>
     </div>
 
     <div class="card">
-        <div class="card-h">② 证件文件</div>
+        <div class="card-h">证件文件</div>
         <div class="grid2" id="dropWrap"></div>
         <div class="hint">
             免冠照片由浏览器直传钉钉图片服务；其余附件经本服务器中转（Vercel 部署时单个文件需 ≤ 4.5MB，本地运行不受限）。
@@ -186,9 +197,153 @@
 
     <button id="genBtn" class="btn-gen">⚙️ 生成配置代码</button>
 
+    <style>
+    /* 顶部标签页 */
+    .b-tabs { display: flex; gap: 8px; margin-bottom: 14px; position: sticky; top: 0; z-index: 50; background: #f3f4f6; padding: 10px 0; }
+    .b-tab { flex: 1; text-align: center; padding: 10px 8px; background: #e5e7eb; border-radius: 8px;
+        font-weight: 700; cursor: pointer; border: none; font-size: .85rem; color: #374151; transition: .15s; }
+    .b-tab:hover { background: #dde0e5; }
+    .b-tab.active { background: #3b82f6; color: #fff; box-shadow: 0 2px 4px rgba(59,130,246,.3); }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; animation: fadeIn .2s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* 解析结果里的附件 */
+    .parse-thumb {
+        max-width: 110px; max-height: 80px; border-radius: 6px;
+        border: 1px solid #e5e7eb; display: block; margin: 2px 0 3px; cursor: pointer;
+        background: #f9fafb;
+    }
+    .file-link {
+        display: inline-block; color: #2563eb; font-size: .74rem;
+        text-decoration: none; word-break: break-all; max-width: 260px;
+    }
+    .file-link:hover { text-decoration: underline; }
+
+    /* 上传文件预览 */
+    .thumb {
+        width: 40px; height: 40px; object-fit: cover; border-radius: 6px;
+        border: 1px solid #e5e7eb; margin-left: 8px; cursor: pointer; background: #f9fafb;
+    }
+    .view-link {
+        margin-left: 8px; color: #2563eb; font-size: .74rem;
+        text-decoration: none; white-space: nowrap;
+    }
+    .view-link:hover { text-decoration: underline; }
+
+    .parse-ta {
+        width: 100%; min-height: 150px; padding: 10px 12px; border: 1px solid #e5e7eb;
+        border-radius: 9px; font-family: ui-monospace, Consolas, monospace; font-size: .78rem;
+        line-height: 1.5; resize: vertical; outline: none; background: #fafbfc;
+    }
+    .parse-ta:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.12); }
+    .parse-result { font-size: .82rem; line-height: 1.7; margin: 10px 0; }
+    .parse-result table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: .78rem; }
+    .parse-result th, .parse-result td { border-bottom: 1px solid #f1f2f4; padding: 5px 8px; text-align: left; }
+    .parse-result th { color: #6b7280; font-weight: 600; font-size: .72rem; }
+    .parse-result .kv { color: #111827; }
+    .rec-form { padding: 14px 16px 18px; }
+    .rec-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .rec-lb { flex: 0 0 82px; font-size: .8rem; color: #4b5563; }
+    .rec-row input { flex: 1; padding: 8px 11px; border: 1px solid #e5e7eb; border-radius: 8px; font-size: .84rem; outline: none; }
+    .rec-row input:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.12); }
+    .rec-row select { padding: 8px 11px; border: 1px solid #e5e7eb; border-radius: 8px; font-size: .84rem; }
+    .rec-btn { padding: 8px 16px; border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; border-radius: 8px; font-size: .82rem; cursor: pointer; white-space: nowrap; }
+    .rec-btn:hover { background: #dbeafe; }
+    .rec-info { font-size: .8rem; line-height: 1.7; margin: 2px 0 10px; padding-left: 90px; }
+    .rec-info.ok { color: #059669; }
+    .rec-info.warn { color: #b45309; }
+    .rec-info.err { color: #dc2626; }
+    #recOnlyBtn { margin-top: 4px; }
+
+    .save-box { border-top: 1px dashed #e5e7eb; margin-top: 6px; padding: 14px 16px 18px; }
+    .save-h { font-weight: 700; font-size: .92rem; color: #111827; margin-bottom: 10px; }
+    .save-sub { font-weight: 400; font-size: .74rem; color: #6b7280; margin-left: 6px; }
+    .save-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .save-lb { font-size: .8rem; color: #4b5563; }
+    .save-row select { padding: 5px 10px; border: 1px solid #e5e7eb; border-radius: 7px; font-size: .84rem; }
+    .save-chk { display: block; font-size: .82rem; color: #374151; margin: 6px 0; cursor: pointer; }
+    .save-chk input { margin-right: 6px; }
+    .save-warn { color: #b45309; font-size: .74rem; }
+    .save-danger {
+        background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c;
+        border-radius: 8px; padding: 9px 12px; font-size: .78rem; line-height: 1.6; margin-bottom: 12px;
+    }
+    .btn-save { margin-top: 10px; width: 100%; padding: 11px; border: 0; border-radius: 9px;
+        background: #2563eb; color: #fff; font-size: .9rem; font-weight: 700; cursor: pointer; transition: .15s; }
+    .btn-save:hover { background: #1d4ed8; }
+    .btn-save:disabled { background: #9ca3af; cursor: default; }
+    .btn-save.warn { background: #d97706 !important; }
+    .btn-save.warn:hover { background: #b45309 !important; }
+    .btn-save.danger { background: #dc2626 !important; box-shadow: 0 0 0 3px rgba(220,38,38,.15); }
+    .btn-save.danger:hover { background: #b91c1c !important; }
+    .save-msg { margin-top: 10px; font-size: .8rem; line-height: 1.7; white-space: pre-wrap; }
+    .save-msg.ok { color: #059669; }
+    .save-msg.err { color: #dc2626; }
+    .save-msg.warn { color: #b45309; }
+
+    /* 顶部说明：不是"安全操作"，改成琥珀色警示 */
+    .safe {
+        background: #fffbeb !important; border: 1px solid #fde68a !important; color: #92400e !important;
+    }
+    </style>
+
+    </div><!-- /pane1 -->
+
+    <div id="pane2" class="tab-pane">
+    <!-- 👤 单独保存接待人（不关联人员） -->
+    <div class="card" style="margin-top:14px;">
+        <div class="card-h">👤 单独保存接待人 <span style="font-weight:400;font-size:.74rem;color:#6b7280;">不用建人员，直接把接待人存进库</span></div>
+        <div class="rec-form">
+            <div class="rec-row">
+                <span class="rec-lb">厂区</span>
+                <select id="recLoc"><option value="PengDing">鹏鼎</option><option value="LiDing">礼鼎</option></select>
+            </div>
+            <div class="rec-row">
+                <span class="rec-lb">工号 <b style="color:#dc2626">*</b></span>
+                <input id="recOnlyId" placeholder="如 62090782" autocomplete="off">
+                <button type="button" class="rec-btn" onclick="lookupRecOnly()">查询</button>
+            </div>
+            <div id="recOnlyInfo" class="rec-info"></div>
+            <div class="rec-row"><span class="rec-lb">事由</span><input id="recOnlyReason" placeholder="如 M6/M1电测设备维护与保养/治具维修"></div>
+            <div class="rec-row">
+                <span class="rec-lb">续期规则</span>
+                <input id="recOnlyT" type="number" min="0" placeholder="剩几天续" style="max-width:110px">
+                <input id="recOnlyD" type="number" min="1" placeholder="续几天" style="max-width:110px">
+            </div>
+            <button type="button" class="btn-save" id="recOnlyBtn" onclick="saveRecOnly()">💾 保存接待人</button>
+            <div id="recOnlyMsg" class="save-msg"></div>
+        </div>
+    </div>
+
+    </div><!-- /pane2 -->
+
+    <div id="pane3" class="tab-pane">
+    <!-- 📥 配置代码 → 配置信息 → 入库 -->
+    <div class="card" style="margin-top:14px;">
+        <div class="card-h">📥 配置代码转配置信息 <span style="font-weight:400;font-size:.74rem;color:#6b7280;">粘贴已有配置，解析后可直接入库</span></div>
+        <div class="rec-form">
+            <textarea id="parseCode" class="parse-ta" placeholder='把 PERSON_DB 里那一条粘进来，例如：&#10;"MTEwMTAxMTk5MDAxMDExMjM0": [&#10;    { "componentName": "TextField", "label": "姓名", "fieldData": { "value": "张三" } },&#10;    ...&#10;],'></textarea>
+            <div class="rec-row" style="margin-top:10px">
+                <span class="rec-lb">厂区</span>
+                <select id="parseLoc"><option value="PengDing">鹏鼎</option><option value="LiDing">礼鼎</option></select>
+            </div>
+            <div class="rec-row">
+                <span class="rec-lb">由谁接 <b style="color:#dc2626">*</b></span>
+                <select id="parseRec"><option value="">加载中…</option></select>
+            </div>
+            <div id="parseRecInfo" class="rec-info"></div>
+            <label class="save-chk"><input type="checkbox" id="parseEnable" checked> 保存后立即开启，参与自动续期</label>
+            <button type="button" class="rec-btn" style="width:100%;margin-bottom:8px" onclick="parseConfigCode()">🔍 解析代码</button>
+            <div id="parseResult" class="parse-result"></div>
+            <button type="button" class="btn-save" id="parseSaveBtn" onclick="saveParsed()" style="display:none">💾 保存到数据库</button>
+            <div id="parseMsg" class="save-msg"></div>
+        </div>
+    </div>
+
     <div class="card" id="outCard" style="display:none; margin-top:14px;">
         <div class="card-h out-h">
-            <span>③ 生成的配置代码</span>
+            <span>生成的配置代码</span>
             <button class="btn-copy" id="copyBtn">复制代码</button>
         </div>
         <pre id="codeBox"></pre>
@@ -217,6 +372,19 @@
             </div>
             <pre class="vline" id="outVisitor"></pre>
         </div>
+
+        <!-- 🌟 直接存进数据库 -->
+        <div class="save-box">
+            <div class="save-h">💾 直接存进数据库 <span class="save-sub">不用再复制粘贴了</span></div>
+            <div class="save-danger">
+                ⚠️ 这是<b>写数据库</b>的操作；如果勾了「同时生成今天的入厂申请」，还会<b>真实提交一张访客单</b>，无法撤回。
+            </div>
+            <label class="save-chk"><input type="checkbox" id="saveEnable" checked> 保存后立即开启，参与自动续期</label>
+            <label class="save-chk"><input type="checkbox" id="saveToday" checked> 同时生成「今天」的入厂申请
+                <span class="save-warn">（真实提交，会创建访客单）</span></label>
+            <button class="btn-save" id="saveBtn">💾 保存到数据库</button>
+            <div class="save-msg" id="saveMsg"></div>
+        </div>
     </div>
 
 </div>
@@ -234,10 +402,10 @@
     };
 
     var SLOTS = [
-        { key: "photo", label: "免冠照片", tip: "1 张，jpg/png", accept: "image/*", multiple: false, kind: "image" },
-        { key: "idCardPhoto", label: "证件照片", tip: "身份证/护照照片", accept: "image/*,.pdf", multiple: true, kind: "attach" },
-        { key: "socialProof", label: "社保/在职证明", tip: "jpg / pdf", accept: "image/*,.pdf", multiple: true, kind: "attach" },
-        { key: "otherFiles", label: "其他附件", tip: "可选，多选", accept: "*/*", multiple: true, kind: "attach" }
+        { key: "photo", label: "免冠照片", tip: "1 张，jpg/png", accept: "image/*", multiple: false, kind: "image", required: true },
+        { key: "idCardPhoto", label: "证件照片", tip: "身份证/护照照片", accept: "image/*,.pdf", multiple: true, kind: "attach", required: true },
+        { key: "socialProof", label: "社保/在职证明", tip: "jpg / pdf", accept: "image/*,.pdf", multiple: true, kind: "attach", required: true },
+        { key: "otherFiles", label: "其他附件", tip: "可选，多选", accept: "*/*", multiple: true, kind: "attach", required: false }
     ];
 
     var el = function (id) { return document.getElementById(id); };
@@ -271,6 +439,12 @@
             var title = document.createElement("div");
             title.className = "drop-t";
             title.textContent = slot.label;
+            if (slot.required) {
+                var star = document.createElement("b");
+                star.className = "req";
+                star.textContent = " *";
+                title.appendChild(star);
+            }
             var small = document.createElement("small");
             small.textContent = slot.tip;
             title.appendChild(small);
@@ -335,6 +509,37 @@
             row.appendChild(nm);
             row.appendChild(sz);
             row.appendChild(st);
+
+            // 👁 上传成功后可以查看（图片给缩略图）
+            if (f.status === "ok" && f.item) {
+                // 图片服务返回的是 imgURL/downloadURL，附件返回 previewUrl/url，都兼容
+                var href = f.item.previewUrl || f.item.imgURL || f.item.url || f.item.downloadUrl;
+                // ⛔ 附件的地址可能是相对路径（/o/xxx），不补全就会打到本服务 → Cannot GET /o/xxx
+                //    /o/ 走宜搭主站，其他走文件服务
+                if (href && !/^https?:/i.test(href)) {
+                    var host = href.indexOf('/o/') === 0 ? 'https://iw68lh.aliwork.com' : 'https://dingtalk.avaryholding.com:8443';
+                    href = host + (href.charAt(0) === '/' ? href : '/' + href);
+                }
+                if (href) {
+                    var slot = SLOTS.filter(function (s) { return s.key === key; })[0] || {};
+                    var isImg = slot.kind === "image" || /\.(jpe?g|png|webp|gif)$/i.test(f.name || "");
+                    if (isImg) {
+                        var img = document.createElement("img");
+                        img.src = href;
+                        img.className = "thumb";
+                        img.title = f.name;
+                        img.onerror = function () { this.style.display = "none"; };
+                        row.appendChild(img);
+                    }
+                    var a = document.createElement("a");
+                    a.href = href;
+                    a.target = "_blank";
+                    a.rel = "noopener";
+                    a.className = "view-link";
+                    a.textContent = "查看";
+                    row.appendChild(a);
+                }
+            }
 
             if (f.status !== "wait") {
                 var del = document.createElement("button");
@@ -461,9 +666,13 @@
             otherFiles: itemsOf("otherFiles")
         };
 
+        var missing = SLOTS.filter(function (s) { return s.required && itemsOf(s.key).length === 0; });
+        if (missing.length) { toast("请先上传：" + missing.map(function (s) { return s.label; }).join("、")); return; }
+
         if (!payload.name) { toast("请填写姓名"); el("name").focus(); return; }
         if (!payload.idNo) { toast("请填写证件号码"); el("idNo").focus(); return; }
         if (!payload.phone) { toast("请填写联系方式"); el("phone").focus(); return; }
+        if (!payload.receptionistId) { toast("请选择由谁接（接待人）"); el("recId").focus(); return; }
 
         state.busy = true;
         el("genBtn").disabled = true;
@@ -477,6 +686,8 @@
             if (!j.ok) throw new Error(j.msg || "生成失败");
             el("codeBox").textContent = j.code;
             el("outCard").style.display = "block";
+            window.__lastPayload = payload;   // 供「保存到数据库」使用
+            el("saveMsg").textContent = "";
 
             var warn = el("warnBox");
             if (j.warnings && j.warnings.length) {
@@ -618,8 +829,528 @@
     renderSlots();
     el("genBtn").addEventListener("click", generate);
     el("copyBtn").addEventListener("click", copyCode);
-    el("recId").addEventListener("input", scheduleRec);
-    el("recId").addEventListener("blur", lookupRec);
+    // recId 现在是下拉选择，不再需要输入时远程查人
+})();
+</script>
+    </div><!-- /pane3 -->
+
+<script>
+function initRecSelects() {
+    var loc = document.getElementById("saveLoc");
+    var ploc = document.getElementById("parseLoc");
+    if (loc) {
+        loadRecOptions(loc.value, "recId");
+        loc.addEventListener("change", function () { loadRecOptions(loc.value, "recId", ""); });
+    }
+    if (ploc) {
+        // 不在这里加载：pane3 是隐藏的，并发请求容易失败；等切过去再加载
+        ploc.addEventListener("change", function () { loadRecOptions(ploc.value, "parseRec", ""); });
+    }
+}
+// 脚本就在 body 末尾，DOM 通常已就绪；两种时机都兼容
+if (document.readyState === 'loading') document.addEventListener("DOMContentLoaded", initRecSelects);
+else initRecSelects();
+
+// ==========================================
+// 接待人下拉：按厂区加载
+// ==========================================
+function loadRecOptions(loc, selId, keepValue) {
+    var sel = document.getElementById(selId);
+    if (!sel) return;
+    var keep = keepValue !== undefined ? keepValue : sel.value;
+    sel.innerHTML = '<option value="">加载中…</option>';
+    fetch("/FactoryEntry/Builder/receptionists?loc=" + encodeURIComponent(loc))
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+            if (!j.ok) throw new Error(j.msg || "加载失败");
+            if (!j.list.length) { sel.innerHTML = '<option value="">该厂区还没有接待人</option>'; return; }
+            sel.innerHTML = '<option value="">请选择接待人</option>' + j.list.map(function (r) {
+                return '<option value="' + r.id + '">' + (r.name || r.id) + '（' + r.id + '）· ' + (r.dept || '—') + '</option>';
+            }).join('');
+            if (keep) sel.value = keep;
+        })
+        .catch(function (e) { sel.innerHTML = '<option value="">加载失败：' + e.message + '</option>'; });
+}
+
+// 标签页切换
+var __parseRecLoaded = false;
+function switchPane(btn) {
+    var name = btn.getAttribute('data-pane');
+    document.querySelectorAll('.b-tab').forEach(function (b) { b.classList.toggle('active', b === btn); });
+    document.querySelectorAll('.tab-pane').forEach(function (p) { p.classList.toggle('active', p.id === name); });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    // 代码转配置页第一次打开时才加载接待人下拉
+    if (name === 'pane3' && !__parseRecLoaded) {
+        __parseRecLoaded = true;
+        var ploc = document.getElementById('parseLoc');
+        if (ploc) loadRecOptions(ploc.value, 'parseRec');
+    }
+}
+
+// ==========================================
+// 存库三步确认：比对 → 确认保存 → （真实发包）再确认
+// ==========================================
+(function () {
+    var state = 0;          // 0=未比对 1=已比对待确认 2=待发包确认
+    var lastCheck = null;
+
+    function el(id) { return document.getElementById(id); }
+    function msg(t, cls) { var m = el("saveMsg"); if (m) { m.textContent = t; m.className = "save-msg " + (cls || ""); } }
+
+    function readForm() {
+        var payload = window.__lastPayload;
+        if (!payload) return null;
+        var rec = el("recId");
+        return {
+            payload: payload,
+            loc: el("saveLoc").value,
+            recId: rec && rec.value ? rec.value.trim() : "",
+            enable: el("saveEnable").checked,
+            openToday: el("saveToday").checked && el("saveEnable").checked
+        };
+    }
+
+    function resetBtn(txt, cls) {
+        var btn = el("saveBtn");
+        if (!btn) return;
+        btn.textContent = txt;
+        btn.className = "btn-save " + (cls || "");
+        btn.disabled = false;
+    }
+
+    // 第一步：比对
+    function doCheck() {
+        var f = readForm();
+        if (!f) return alert("请先点「生成配置代码」");
+        if (!f.recId) return alert("请先填「接待人工号」—— 每个人必须有接待人");
+
+        el("saveBtn").disabled = true;
+        el("saveBtn").textContent = "比对中…";
+        msg("正在比对数据库…", "");
+
+        fetch("/FactoryEntry/Builder/check", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ loc: f.loc, idNo: f.payload.idNo, receptionistId: f.recId })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (!j.ok) throw new Error(j.msg || "比对失败");
+            lastCheck = j;
+
+            var lines = [];
+            lines.push(j.personExists
+                ? "⚠️ 该证件号已存在" + (j.personName ? "（" + j.personName + "）" : "") + "，保存会覆盖原有资料"
+                : "✅ 新人，数据库里没有这个人");
+            if (j.recSource === "local") lines.push("✅ 接待人已在库：" + ((j.recInfo && j.recInfo.receptionistName) || f.recId));
+            else if (j.recSource === "company") lines.push("🆕 接待人未入库，保存时会新建：" + ((j.recInfo && (j.recInfo.receptionistName || j.recInfo.name)) || f.recId));
+            else lines.push("❌ 查不到接待人工号，无法保存");
+
+            if (!j.canSave) {
+                msg(lines.join("\n"), "err");
+                resetBtn("💾 保存到数据库", "");
+                state = 0;
+                return;
+            }
+
+            // ⛔ 已存在的人：必须手动输入"覆盖"才允许继续，避免误覆盖
+            if (j.personExists) {
+                var w = prompt("⚠️ 数据库里已经有这个人（同一证件号）：\n\n"
+                    + "姓名：" + (j.personName || "(未知)") + "\n\n"
+                    + "继续保存会【覆盖】他/她的原有资料。\n\n"
+                    + "确认要覆盖，请输入「覆盖」两个字；直接点取消则不会做任何修改：");
+                if (w !== "覆盖") {
+                    msg("已取消，数据库没有任何改动", "warn");
+                    resetBtn("💾 保存到数据库", "");
+                    state = 0;
+                    return;
+                }
+            }
+
+            state = 1;
+            msg(lines.join("\n") + "\n\n确认无误请再点一次下方按钮", "warn");
+            if (f.openToday) {
+                resetBtn("⚠️ 确认保存并真实发包", "danger");
+            } else {
+                resetBtn("⚠️ 确认保存（不开今天的单）", "warn");
+            }
+        }).catch(function (e) {
+            msg("❌ " + e.message, "err");
+            resetBtn("💾 保存到数据库", "");
+            state = 0;
+        });
+    }
+
+    // 第二步：确认（含发包二道确认）
+    function doConfirm() {
+        var f = readForm();
+        if (!f) return;
+        if (state === 1) {
+            if (f.openToday) {
+                if (!confirm("⚠️⚠️ 最后确认：将真实提交「今天」的入厂申请\n\n"
+                    + "厂区：" + (f.loc === "PengDing" ? "鹏鼎" : "礼鼎") + "\n"
+                    + "姓名：" + (f.payload.name || "") + "\n"
+                    + "接待人：" + f.recId + "\n\n"
+                    + "这会创建一张真实的访客单，无法撤回。\n\n确定提交？")) return;
+                state = 2;
+                doSave();
+            } else {
+                if (!confirm("确认保存到数据库？（不会开今天的单）")) return;
+                doSave();
+            }
+        }
+    }
+
+    // 第三步：真正写库
+    function doSave() {
+        var f = readForm();
+        if (!f) return;
+        var pwd = prompt("请输入操作密码：");
+        if (!pwd) { resetBtn("💾 保存到数据库", ""); state = 0; return; }
+
+        var btn = el("saveBtn");
+        btn.disabled = true; btn.textContent = "保存中…";
+        msg("正在保存…", "");
+
+        fetch("/FactoryEntry/Builder/save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                loc: f.loc, pwd: pwd, payload: f.payload,
+                receptionistId: f.recId, enable: f.enable, openToday: f.openToday,
+                allowOverwrite: true   // 前面已要求手输「覆盖」才走到这里
+            })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (!j.ok) throw new Error(j.msg || "保存失败");
+            var out = "✅ 已保存：" + j.name + " → " + (j.receptionist.name || j.receptionist.id);
+            if (j.receptionist.created) out += "（接待人已新建入库）";
+            out += "\n参与续期：" + (j.enabled ? "已开启" : "已关闭");
+            if (j.today && j.today.submitted) {
+                out += "\n今日开单（" + (j.today.date || "") + "）：" + (j.today.success ? "✅ 已提交" : "❌ " + j.today.msg);
+            }
+            msg(out, (j.today && j.today.submitted && !j.today.success) ? "err" : "ok");
+            state = 0;
+            resetBtn("💾 保存到数据库", "");
+        }).catch(function (e) {
+            msg("❌ " + e.message, "err");
+            state = 0;
+            resetBtn("💾 保存到数据库", "");
+        });
+    }
+
+    window.saveToDb = function () {
+        if (state === 0) return doCheck();
+        if (state === 1) return doConfirm();
+        return doSave();
+    };
+
+    document.addEventListener("DOMContentLoaded", function () {
+        var btn = el("saveBtn");
+        if (btn) btn.addEventListener("click", window.saveToDb);
+    });
+})();
+
+// ==========================================
+// 👤 单独保存接待人（不关联人员）
+// 查询 = 直接问数据库；查完立刻告诉你在不在库
+// ==========================================
+(function () {
+    var checked = false;
+    var isUpdate = false;      // 是覆盖已有接待人，还是新建
+    var curInfo = null;        // 数据库里的当前值（覆盖时用于对比展示）
+    function el(id) { return document.getElementById(id); }
+    function msg(t, cls) { var m = el("recOnlyMsg"); if (m) { m.textContent = t; m.className = "save-msg " + (cls || ""); } }
+    function info(t, cls) { var m = el("recOnlyInfo"); if (m) { m.innerHTML = t; m.className = "rec-info " + (cls || ""); } }
+    function btn(t, cls) { var x = el("recOnlyBtn"); if (x) { x.textContent = t; x.className = "btn-save " + (cls || ""); x.disabled = false; } }
+
+    function fill(j) {
+        var i = j.info || {};
+        if (el("recOnlyReason") && !el("recOnlyReason").value && i.visitReason) el("recOnlyReason").value = i.visitReason;
+        if (el("recOnlyT") && !el("recOnlyT").value && i.renewThreshold !== undefined && i.renewThreshold !== null) el("recOnlyT").value = i.renewThreshold;
+        if (el("recOnlyD") && !el("recOnlyD").value && i.renewDays !== undefined && i.renewDays !== null) el("recOnlyD").value = i.renewDays;
+    }
+
+    // 🔍 查询：直接查数据库
+    window.lookupRecOnly = function () {
+        var id = (el("recOnlyId").value || "").trim();
+        if (!id) { info("请先填工号", "err"); return Promise.resolve(false); }
+        info("查询中…", "");
+        return fetch("/FactoryEntry/Builder/receptionist?id=" + encodeURIComponent(id))
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (!j.ok) throw new Error(j.msg || "查询失败");
+                if (!j.found) {
+                    info("❌ 数据库和公司员工信息里都没有工号 " + id, "err");
+                    msg("", ""); btn("💾 保存接待人", ""); checked = false;
+                    return false;
+                }
+                var i = j.info || {};
+                var line = (i.receptionistName || i.name || "-") + " ｜ " + (i.receptionDepartment || i.dept || "—") + " ｜ " + (i.receptionistPhone || i.phone || "—");
+                isUpdate = !!j.inDb;
+                curInfo = i;
+                if (j.inDb) {
+                    info("✅ <b>已在数据库</b>　" + line, "ok");
+                    msg("这个人已经在「" + (i.locTitle || "本厂区") + "」库里了。\n再点一次按钮 = 覆盖更新（事由/规则按上面填的写）。", "warn");
+                    btn("⚠️ 确认覆盖更新", "warn");
+                } else {
+                    info("🆕 <b>不在数据库</b>（公司员工信息里有）　" + line, "warn");
+                    msg("还没入库，保存会新建这个人。", "warn");
+                    btn("⚠️ 确认新建入库", "warn");
+                }
+                fill(j);
+                checked = true;
+                return true;
+            }).catch(function (e) {
+                info("❌ " + e.message, "err");
+                btn("💾 保存接待人", ""); checked = false;
+                return false;
+            });
+    };
+
+    // 💾 保存
+    window.saveRecOnly = function () {
+        var id = (el("recOnlyId").value || "").trim();
+        if (!id) { info("请先填工号", "err"); return; }
+
+        if (!checked) {
+            btn("查询中…", "");
+            lookupRecOnly().then(function () { if (!checked) btn("💾 保存接待人", ""); });
+            return;
+        }
+
+        var loc = el("recLoc").value;
+        var locName = loc === "PengDing" ? "鹏鼎" : "礼鼎";
+
+        var patch = {};
+        var reason = (el("recOnlyReason").value || "").trim();
+        var t = (el("recOnlyT").value || "").trim();
+        var d = (el("recOnlyD").value || "").trim();
+        if (reason) patch.visitReason = reason;
+        if (t) patch.renewThreshold = t;
+        if (d) patch.renewDays = d;
+
+        // ⚠️ 确认弹框：覆盖/新建都先问一遍
+        var cur = curInfo || {};
+        var tip;
+        if (isUpdate) {
+            tip = "⚠️ 确认覆盖更新接待人？\n\n"
+                + "厂区：" + locName + "\n"
+                + "工号：" + id + "\n"
+                + "姓名：" + (cur.receptionistName || "-") + "\n\n"
+                + "【将写入】\n"
+                + "  姓名：" + (cur.receptionistName || "-") + "\n"
+                + "  部门：" + (cur.receptionDepartment || "-") + "\n"
+                + "  电话：" + (cur.receptionistPhone || "-") + "\n"
+                + "  事由：" + (reason || "（保持原样）") + "\n"
+                + "  规则：≤" + (t || cur.renewThreshold || "-") + " 天续 " + (d || cur.renewDays || "-") + " 天\n\n"
+                + "原有配置会被覆盖，不可恢复。确认？";
+        } else {
+            tip = "确认新建接待人？\n\n"
+                + "厂区：" + locName + "\n"
+                + "工号：" + id + "\n"
+                + "姓名：" + (cur.receptionistName || cur.name || "-") + "\n"
+                + "部门：" + (cur.receptionDepartment || cur.dept || "-") + "\n"
+                + "电话：" + (cur.receptionistPhone || cur.phone || "-") + "\n"
+                + "事由：" + (reason || "（空）") + "\n"
+                + "规则：≤" + (t || 2) + " 天续 " + (d || 7) + " 天";
+        }
+        if (!confirm(tip)) { btn(isUpdate ? "⚠️ 确认覆盖更新" : "⚠️ 确认新建入库", "warn"); return; }
+
+        var pwd = prompt("请输入操作密码：");
+        if (!pwd) { btn(isUpdate ? "⚠️ 确认覆盖更新" : "⚠️ 确认新建入库", "warn"); return; }
+
+        btn("保存中…", "");
+        fetch("/FactoryEntry/Builder/save-receptionist", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ loc: loc, pwd: pwd, receptionistId: id, patch: patch })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (!j.ok) throw new Error(j.msg || "保存失败");
+            msg("✅ 已" + (j.existed ? "更新" : "新建") + "接待人：" + (j.data.receptionistName || j.id) + "\n"
+                + "事由：" + (j.data.visitReason || "（空）") + "\n"
+                + "规则：≤" + j.data.renewThreshold + " 天续 " + j.data.renewDays + " 天", "ok");
+            btn("💾 保存接待人", "");
+            checked = false;
+            lookupRecOnly();
+        }).catch(function (e) {
+            msg("❌ " + e.message, "err");
+            btn("⚠️ 确认保存", "warn");
+        });
+    };
+
+    document.addEventListener("DOMContentLoaded", function () {
+        var i = el("recOnlyId");
+        if (i) {
+            i.addEventListener("input", function () { checked = false; btn("💾 保存接待人", ""); msg("", ""); info("", ""); });
+            i.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); lookupRecOnly(); } });
+        }
+    });
+})();
+
+// ==========================================
+// 📥 配置代码 → 配置信息 → 入库
+// ==========================================
+(function () {
+    var parsed = null;      // 解析结果
+    var recHit = null;      // 接待人查询结果
+    function el(id) { return document.getElementById(id); }
+    function msg(t, cls) { var m = el("parseMsg"); if (m) { m.textContent = t; m.className = "save-msg " + (cls || ""); } }
+    function rinfo(t, cls) { var m = el("parseRecInfo"); if (m) { m.innerHTML = t; m.className = "rec-info " + (cls || ""); } }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+    window.lookupParseRec = function () {
+        var id = (el("parseRec").value || "").trim();
+        if (!id) { rinfo("请先填接待人工号", "err"); return; }
+        rinfo("查询中…", "");
+        fetch("/FactoryEntry/Builder/receptionist?id=" + encodeURIComponent(id))
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (!j.ok) throw new Error(j.msg || "查询失败");
+                if (!j.found) { recHit = null; rinfo("❌ 数据库和公司信息里都没有这个工号", "err"); return; }
+                recHit = j;
+                var i = j.info || {};
+                rinfo((j.inDb ? "✅ 已在数据库　" : "🆕 不在数据库（保存时会新建）　")
+                    + (i.receptionistName || "") + " ｜ " + (i.receptionDepartment || "—"), j.inDb ? "ok" : "warn");
+            }).catch(function (e) { recHit = null; rinfo("❌ " + e.message, "err"); });
+    };
+
+    window.parseConfigCode = function () {
+        var code = (el("parseCode").value || "").trim();
+        if (!code) { msg("请先粘贴配置代码", "err"); return; }
+        msg("解析中…", "");
+        fetch("/FactoryEntry/Builder/parse-code", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: code })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (!j.ok) throw new Error(j.msg || "解析失败");
+            parsed = j;
+            var rows = j.fields.map(function (f) {
+                var valHtml;
+                if (f.files && f.files.length) {
+                    valHtml = f.files.map(function (x) {
+                        var href = x.previewUrl || x.url;
+                        var rawUrl = x.url || x.previewUrl;
+                        var label = esc(x.name || '查看');
+                        // /o/ 是必须登录才渲染的 SPA 页面，服务端代取只能拿到空壳，直接给浏览器打开
+                        var viewHref = href;
+                        // 相对路径补全，避免打成 /o/xxx 落到本服务（/o/ 走主站）
+                        if (viewHref && !/^https?:/i.test(viewHref)) {
+                            var h2 = viewHref.indexOf('/o/') === 0 ? 'https://iw68lh.aliwork.com' : 'https://dingtalk.avaryholding.com:8443';
+                            viewHref = h2 + (viewHref.charAt(0) === '/' ? viewHref : '/' + viewHref);
+                        }
+
+                        // 文件名的链接永远在，图片加载不出来也不会变空白
+                        var link = "<a href='" + esc(viewHref) + "' target='_blank' rel='noopener' class='file-link'>" + label + "</a>";
+                        var img = '';
+                        var looksImg = /\.(jpe?g|png|webp|gif)$/i.test(x.name || '') || /^(ImageField)$/.test(f.component);
+                        if (looksImg) {
+                            img = "<img src='" + esc(viewHref) + "' class='parse-thumb' "
+                                + "onerror=\"this.style.display='none'\" "
+                                + "onclick=\"window.open(this.src,'_blank')\">";
+                        }
+                        return img + link;
+                    }).join('<br>');
+                } else {
+                    valHtml = esc(f.value || '—');
+                }
+                return "<tr><td>" + esc(f.label) + "</td><td style='color:#9ca3af'>" + esc(f.component.replace('Field','')) + "</td><td class='kv'>" + valHtml + "</td></tr>";
+            }).join('');
+            el("parseResult").innerHTML =
+                "<div style='background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:9px 12px;border-radius:8px;margin-bottom:8px'>"
+                + "✅ 解析成功：" + esc(j.name || '(无姓名)') + " ｜ " + esc(j.idNo || '(无证件号)') + " ｜ " + esc(j.phone || '(无电话)')
+                + "<br><span style='font-size:.74rem;color:#6b7280'>证件类型：" + esc(j.idType || '-') + "　字段数：" + j.fieldCount + "　键：" + esc(j.key) + "</span>"
+                + (j.keyMatchesIdNo ? "" : "<br><span style='color:#b91c1c;font-size:.75rem'>⚠️ 键与证件号算出来的不一致，入库时以证件号为准</span>")
+                + "</div>"
+                + "<table><thead><tr><th>字段</th><th>组件</th><th>值</th></tr></thead><tbody>" + rows + "</tbody></table>";
+            el("parseSaveBtn").style.display = "block";
+            msg("确认上面的信息无误后，选好接待人再点保存", "warn");
+        }).catch(function (e) {
+            parsed = null;
+            el("parseResult").innerHTML = "";
+            el("parseSaveBtn").style.display = "none";
+            msg("❌ " + e.message, "err");
+        });
+    };
+
+    window.saveParsed = function () {
+        if (!parsed) return msg("请先解析代码", "err");
+        var recId = (el("parseRec").value || "").trim();
+        if (!recId) return msg("请填接待人工号", "err");
+        var loc = el("parseLoc").value;
+        var locName = loc === "PengDing" ? "鹏鼎" : "礼鼎";
+        var enable = el("parseEnable").checked;
+
+        // 🔍 先比对：这个证件号是不是已经在库里
+        msg("正在比对数据库…", "");
+        fetch("/FactoryEntry/Builder/check", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ loc: loc, idNo: parsed.idNo || "", receptionistId: recId })
+        }).then(function (r) { return r.json(); }).then(function (ck) {
+            if (!ck.ok) throw new Error(ck.msg || "比对失败");
+            if (!ck.canSave) throw new Error((ck.issues && ck.issues[0]) || "接待人无效，无法保存");
+
+            // ⛔ 已存在的人：必须手动输入"覆盖"
+            if (ck.personExists) {
+                var w = prompt("⚠️ 数据库里已经有这个人（同一证件号）：\n\n"
+                    + "姓名：" + (ck.personName || "(未知)") + "\n\n"
+                    + "继续保存会【覆盖】他/她的原有资料。\n\n"
+                    + "确认要覆盖，请输入「覆盖」两个字；直接点取消则不会做任何修改：");
+                if (w !== "覆盖") { msg("已取消，数据库没有任何改动", "warn"); return; }
+            }
+
+            var lines = [];
+            lines.push(ck.personExists
+                ? "⚠️ 该证件号已存在" + (ck.personName ? "（" + ck.personName + "）" : "") + "，保存会覆盖原有资料"
+                : "✅ 新人，数据库里没有这个人");
+            lines.push(ck.recSource === "local"
+                ? "✅ 接待人已在库：" + ((ck.recInfo && ck.recInfo.receptionistName) || recId)
+                : "🆕 接待人未入库，保存时会新建");
+
+            var tip = "即将保存到数据库：\n\n"
+                + "厂区：" + locName + "\n"
+                + "姓名：" + (parsed.name || "") + "\n"
+                + "证件号：" + (parsed.idNo || "") + "\n"
+                + "接待人：" + recId + "\n"
+                + "参与续期：" + (enable ? "开启" : "关闭") + "\n\n"
+                + lines.join("\n") + "\n\n"
+                + (ck.personExists ? "⚠️ 会覆盖同名人员的原有资料，不可恢复。\n\n" : "")
+                + "确认？";
+            if (!confirm(tip)) { msg("", ""); return; }
+
+            var pwd = prompt("请输入操作密码：");
+            if (!pwd) { msg("", ""); return; }
+
+            doParseSave(pwd);
+        }).catch(function (e) {
+            msg("❌ " + e.message, "err");
+        });
+    };
+
+    function doParseSave(pwd) {
+        var recId = (el("parseRec").value || "").trim();
+        var loc = el("parseLoc").value;
+        var enable = el("parseEnable").checked;
+
+        var btn = el("parseSaveBtn");
+        btn.disabled = true; btn.textContent = "保存中…";
+        fetch("/FactoryEntry/Builder/save", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                loc: loc, pwd: pwd,
+                entry: parsed.entry, key: parsed.key, name: parsed.name,
+                receptionistId: recId, enable: enable, openToday: false,
+                allowOverwrite: true   // 前面已要求手输「覆盖」才走到这里
+            })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (!j.ok) throw new Error(j.msg || "保存失败");
+            msg("✅ 已入库：" + j.name + " → " + (j.receptionist.name || j.receptionist.id)
+                + (j.receptionist.created ? "（接待人已新建）" : "")
+                + "\n参与续期：" + (j.enabled ? "已开启" : "已关闭"), "ok");
+            btn.disabled = false; btn.textContent = "💾 保存到数据库";
+        }).catch(function (e) {
+            msg("❌ " + e.message, "err");
+            btn.disabled = false; btn.textContent = "💾 保存到数据库";
+        });
+    };
 })();
 </script>
 </body>

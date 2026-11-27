@@ -1,10 +1,12 @@
 // 路由接口区域 (入厂报备 API)
 const express = require('express');
+const os = require('os');
 const { Redis } = require('@upstash/redis');
 // 集中加载环境变量（绝对路径，见 lib/env.js）
 require('../../../lib/env');
 
 const { LOC_CONFIGS } = require('../config/FactoryEntryReport');
+const configStore = require('../service/ConfigStore');
 const { submitApplication, getAllStatuses, checkSafeToRun, calculatePlan, calculatePendingPlan, resolveCustomReceptionists } = require('../service/FactoryEntryReport');
 const { decode, delay, getFormattedDate } = require('../../../lib/utils');
 // 执行上限保护（298.5 秒强制落盘，见 config/FactoryEntryAutoRenew.js）
@@ -29,7 +31,60 @@ const redis = new Redis({
 const bjTimeStr = (ms) => new Date((ms || Date.now()) + 28800000).toISOString()
     .replace(/T/, '_').replace(/:/g, '-').replace(/\..+/, '');
 
-const saveLogToRedis = async (actionType, location, summary, payloadData, stableKey) => {
+// ==========================================
+// 操作人信息采集（所有日志统一带上）
+// 本项目没有登录体系，能确认到的最小身份就是 IP + 设备 + 来源页面；
+// 自动任务（定时器/后台触发）没有请求上下文，标记为 system 并记录所在实例。
+// ==========================================
+const pickClientIp = (req) => {
+    if (!req) return "";
+    const h = req.headers || {};
+    const rawXff = Array.isArray(h['x-forwarded-for']) ? h['x-forwarded-for'][0] : String(h['x-forwarded-for'] || '');
+    const first = rawXff.split(',')[0];
+    return String(first || h['x-real-ip'] || (req.socket && req.socket.remoteAddress) || '').trim();
+};
+
+const buildOperatorMeta = (req) => {
+    const meta = {
+        at: bjTimeStr(Date.now()),
+        type: req ? 'http' : 'system',
+        ip: "",
+        ua: "",
+        referer: "",
+        method: "",
+        path: "",
+        server: {
+            host: (() => { try { return os.hostname(); } catch (e) { return ""; } })(),
+            region: process.env.VERCEL_REGION || "",
+            env: process.env.VERCEL_ENV || process.env.NODE_ENV || ""
+        }
+    };
+    if (req) {
+        meta.ip = pickClientIp(req);
+        meta.ua = String((req.headers && req.headers['user-agent']) || "").slice(0, 300);
+        meta.referer = String((req.headers && req.headers['referer']) || "").slice(0, 300);
+        meta.method = req.method || "";
+        meta.path = String(req.originalUrl || req.url || "").slice(0, 300);
+    }
+    return meta;
+};
+
+// ==========================================
+// 参与续期开关（配置管理页写入 Redis Set，不设过期时间）
+// 读取失败时返回空集合 —— 等价于"全部启用"，行为与改动前一致
+// ==========================================
+const DISABLED_KEY = 'FeDisabled:Persons';
+const loadDisabledIds = async () => {
+    try {
+        const arr = await redis.smembers(DISABLED_KEY);
+        return new Set(Array.isArray(arr) ? arr : []);
+    } catch (e) {
+        console.warn("   [开关] 读取停用名单失败，按全部启用处理：" + e.message);
+        return new Set();
+    }
+};
+
+const saveLogToRedis = async (actionType, location, summary, payloadData, stableKey, req) => {
     try {
         const nowMs = Date.now();
         const timeStr = bjTimeStr(nowMs);
@@ -44,6 +99,8 @@ const saveLogToRedis = async (actionType, location, summary, payloadData, stable
             action: actionType,
             location: location,
             summary: summary,
+            // 🌟 谁操作的：IP / 设备 / 来源页面 / 服务端实例（自动任务记 system）
+            operator: buildOperatorMeta(req),
             // 这里保存了真正的发包数据或结果
             data: payloadData
         };
@@ -136,7 +193,7 @@ router.post('/generate-payload', express.json(), (req, res) => {
         // [新增] 异步上传生成的包数据到数据库
         if (requests.length > 0) {
             // 我们不 await 它，让它在后台静默上传，不阻塞前端页面响应
-            saveLogToRedis('UI生成', loc, `Debug界面生成了 ${requests.length} 个数据包`, requests).catch(e => console.error(e));
+            saveLogToRedis('UI生成', loc, `Debug界面生成了 ${requests.length} 个数据包`, requests, undefined, req).catch(e => console.error(e));
         }
 
         // 纯前后端分离：只返回请求包数据（JSON），前端自行渲染
@@ -167,7 +224,7 @@ router.post('/manual-send', express.json(), async (req, res) => {
         saveLogToRedis('手动发送', loc, `发送结果: ${result.success ? '成功' : '失败'}`, {
             requestPayload: reqTask, // 发出去的数据包
             responseResult: result   // 服务器返回的成功/失败信息
-        }).catch(e => console.error(e));
+        }, undefined, req).catch(e => console.error(e));
 
         res.json(result);
     } catch (e) {
@@ -184,15 +241,18 @@ router.get('/debug-content', async (req, res) => {
     if (!locConfig || !locConfig.enabled) return res.json({ error: "未开启的厂区配置" });
 
     try {
+        // 🌟 先把数据库里的接待人/绑定覆盖到内存配置，保证预览与真实执行用的是同一套
+        await configStore.hydrate(LOC_CONFIGS);
         const { statusMap: realStatusMap, stats } = await getAllStatuses(locConfig.query);
         const safetyCheck = checkSafeToRun(stats);
-        const realPlan = calculatePlan(realStatusMap, locConfig);
-        const pendingPlan = calculatePendingPlan(realStatusMap, locConfig);
+        const disabledIds = await loadDisabledIds();
+        const realPlan = calculatePlan(realStatusMap, locConfig, { disabledIds });
+        const pendingPlan = calculatePendingPlan(realStatusMap, locConfig, { disabledIds });
         const simulatedStatusMap = {};
         locConfig.query.visitorIdNos.forEach(idBase64 => {
             simulatedStatusMap[decode(idBase64)] = [];
         });
-        const simulatedPlan = calculatePlan(simulatedStatusMap, locConfig);
+        const simulatedPlan = calculatePlan(simulatedStatusMap, locConfig, { disabledIds });
 
         // 人员列表（供前端渲染自定义报文生成器的 checkbox）
         const personList = Object.keys(locConfig.personDb).map(base64Id => {
@@ -210,7 +270,13 @@ router.get('/debug-content', async (req, res) => {
             title: locConfig.title,
             stats,
             safetyCheck,
-            realPlan: { targetDate: realPlan.targetDate, summary: realPlan.summary, requests: realPlan.requests },
+            realPlan: {
+                targetDate: realPlan.targetDate,
+                summary: realPlan.summary,
+                // 🌟 一人一行的聚合结果，别漏掉（漏了前端就退回旧的多行表格）
+                summaryByPerson: realPlan.summaryByPerson,
+                requests: realPlan.requests
+            },
             pendingPlan: { totalPendingCount: pendingPlan.totalPendingCount, requests: pendingPlan.requests },
             simulatedPlan: { requests: simulatedPlan.requests },
             personList
@@ -304,7 +370,7 @@ router.get('/auto-renew', async (req, res) => {
                 textReport: buildReport("⏰ " + note),
                 actionDetails: allResults,
                 forcedFlush: true
-            }, snapshotKey);
+            }, snapshotKey, req);
             console.log("⏰ 强制落盘完成，用时 " + (Date.now() - t0) + "ms");
         } catch (e) {
             console.error("⏰ 强制落盘失败:", e.message);
@@ -334,6 +400,15 @@ router.get('/auto-renew', async (req, res) => {
         const locFilter = req.query.loc;
         const locsToRun = locFilter ? [locFilter] : Object.keys(LOC_CONFIGS);
 
+        // 🌟 执行前统一水合一次：数据库里的接待人/绑定优先于代码里的值
+        // 库里没有对应数据时保留代码值，行为与改动前一致
+        try {
+            const hyd = await configStore.hydrate(LOC_CONFIGS);
+            if (hyd.recs || hyd.binds) log(`📦 已从数据库加载 接待人 ${hyd.recs} 位 / 绑定 ${hyd.binds} 条`);
+        } catch (e) {
+            log("⚠️ 数据库配置加载失败，改用代码内配置：" + e.message);
+        }
+
         for (const loc of locsToRun) {
             const locConfig = LOC_CONFIGS[loc];
             if (!locConfig || !locConfig.enabled) continue;
@@ -351,7 +426,11 @@ router.get('/auto-renew', async (req, res) => {
                 continue;
             }
 
-            const plan = calculatePlan(statusMap, locConfig);
+            const disabledIds = await loadDisabledIds();
+            if (disabledIds.size) {
+                log(`🚫 [${loc}] 配置管理中已停用 ${disabledIds.size} 人，本次跳过`);
+            }
+            const plan = calculatePlan(statusMap, locConfig, { disabledIds });
             if (plan.requests.length === 0) {
                 log(`✨ ${loc} 所有人员状态正常(已对齐)，无需续期。`);
                 continue;
@@ -408,7 +487,7 @@ router.get('/auto-renew', async (req, res) => {
         await saveLogToRedis('自动续期', locFilter || 'ALL', '后台自动巡检与续期完成', {
             textReport: report,
             actionDetails: allResults
-        }).catch(e => console.error("Redis上传遭遇拦截:", e));
+        }, undefined, req).catch(e => console.error("Redis上传遭遇拦截:", e));
 
         push('done', { results: allResults, report });
         res.end();

@@ -64,3 +64,70 @@ details > summary::marker { display: none; }
     .req-header { flex-direction: row; justify-content: space-between; align-items: center; }
     .req-header-top { margin-bottom: 0; min-width: 150px; }
 }
+
+/* 实时状态：一人一行，接待人轨迹叠在里面 */
+.person-table td { vertical-align: top; }
+.id-mask { font-size: 0.7rem; color: #999; }
+.track-line {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 3px 0; border-bottom: 1px dashed #f1f2f4;
+}
+.track-line:last-child { border-bottom: 0; }
+.track-rec {
+    background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;
+    padding: 1px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 700; white-space: nowrap;
+}
+.track-date { color: #4b5563; font-size: 0.78rem; }
+.track-rule { color: #94a3b8; font-size: 0.72rem; }
+
+/* ===== 视觉收敛（统一圆角/阴影/间距，去掉杂乱的强边框） ===== */
+.panel { border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 16px; margin-bottom: 16px; }
+.panel > h2 { font-size: .95rem; margin-bottom: 12px; color: #111827; }
+.table-wrapper { border-radius: 10px; border: 1px solid #e5e7eb; }
+.person-table td { padding: 10px 12px; font-size: .84rem; }
+.stat-grid { gap: 10px; }
+.stat-item { border-radius: 10px; }
+.req-header { padding: 10px 14px; }
+.req-header-people { font-size: .8rem; color: #4b5563; margin-top: 3px; }
+.status-badge { border-radius: 6px; font-size: .72rem; }
+
+/* ===== 移动端 ===== */
+@media (max-width: 720px) {
+    h1 { font-size: 1.05rem; padding-left: 9px; margin: 6px 0 12px; }
+    h1 span { font-size: 1.05rem; }
+    .panel { padding: 12px; border-radius: 10px; margin-bottom: 12px; }
+    .panel > h2 { font-size: .88rem; }
+    .stat-grid { grid-template-columns: repeat(2, 1fr); }
+    .stat-item { padding: 10px; font-size: .74rem; }
+    .stat-val { font-size: 1.2rem; }
+
+    /* 表格：允许横向滚动，不撑破布局 */
+    .table-wrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    table { min-width: 560px; }
+    th, td { padding: 8px 10px; font-size: .8rem; }
+
+    /* 实时状态表在手机上改回纵向堆叠，避免横向滚动 */
+    .person-table { min-width: 0; }
+    .person-table th:nth-child(2), .person-table td:nth-child(2) { display: block; }
+    .track-line { gap: 6px; }
+    .track-rec { font-size: .72rem; }
+    .track-rule { font-size: .7rem; }
+
+    /* 按钮/表单 */
+    .send-btn, .batch-send-btn, .batch-send-btn-pending { font-size: .78rem !important; padding: 7px 12px !important; }
+    input[type="date"] { min-width: 0 !important; width: 100% !important; }
+    pre { font-size: .72rem !important; }
+    .code-toolbar { flex-wrap: wrap; gap: 6px; }
+}
+
+/* 全员无记录模拟：默认折叠，别把页面拉成几米长 */
+.sim-box > summary {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    cursor: pointer; font-size: .95rem; font-weight: 600; color: #111827;
+    list-style: none; padding: 2px 0;
+}
+.sim-box > summary::-webkit-details-marker { display: none; }
+.sim-box > summary::after { content: "展开 ▾"; font-size: .74rem; color: #9333ea; font-weight: 400; }
+.sim-box[open] > summary::after { content: "收起 ▴"; }
+.sim-count { margin-left: auto; margin-right: 10px; font-size: .74rem; color: #6b7280; font-weight: 400; }
+.sim-box[open] { padding-bottom: 6px; }

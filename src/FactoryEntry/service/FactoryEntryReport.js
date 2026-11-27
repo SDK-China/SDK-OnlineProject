@@ -184,6 +184,7 @@ const resolveCustomReceptionists = (locConfig, idBase64) => {
             receptionistName: recInfo.receptionistName || customConf.receptionistName || "专属接待人",
             receptionDepartment: recInfo.receptionDepartment || customConf.receptionDepartment,
             receptionistPhone: recInfo.receptionistPhone || customConf.receptionistPhone,
+            // 事由属于接待人，人员的绑定不覆盖它
             visitReason: recInfo.visitReason || customConf.visitReason,
             // 🌟 续期规则也跟随接待人信息库（个人配置显式写了就以个人为准，可单独覆盖）
             renewThreshold: customConf.renewThreshold !== undefined ? customConf.renewThreshold : recInfo.renewThreshold,
@@ -194,7 +195,11 @@ const resolveCustomReceptionists = (locConfig, idBase64) => {
 };
 
 
-const calculatePlan = (idStatusMap, locConfig) => {
+const calculatePlan = (idStatusMap, locConfig, opts = {}) => {
+    // 🌟 配置管理页的「参与续期」开关：显式停用的证件号直接跳过。
+    // 不传 opts（或 disabledIds 为空）时，行为与改动前完全一致。
+    const disabledIds = (opts && opts.disabledIds instanceof Set) ? opts.disabledIds : null;
+
     const nowMs = Date.now();
     const todayObj = new Date(nowMs + 28800000);
     todayObj.setUTCHours(0, 0, 0, 0);
@@ -209,6 +214,12 @@ const calculatePlan = (idStatusMap, locConfig) => {
     // 1. 第一遍循环：解析所有人的历史记录，填充 virtualUsers (这里就是之前被不小心删掉的部分)
     for (const [id, records] of Object.entries(idStatusMap)) {
         const idBase64 = Buffer.from(id).toString('base64');
+
+        if (disabledIds && disabledIds.has(idBase64)) {
+            console.log(`[Skip] ${idBase64} 已在配置管理中停用，本次不参与续期`);
+            continue;
+        }
+
         const personInfo = locConfig.personDb[idBase64];
 
         if (!personInfo) {
@@ -370,13 +381,25 @@ const calculatePlan = (idStatusMap, locConfig) => {
         const rawId = decode(vu.idBase64);
         const idMask = rawId.substring(0, 4) + "****" + rawId.substring(rawId.length - 4);
 
+        // 该轨迹的接待人（专属用 vu 自己的；普通轨迹用大部队接待人）
+        const trackRecId = (vu.type === 'custom')
+            ? vu.customConf.receptionistId
+            : locConfig.normalReceptionistId;
+        const trackRec = (locConfig.receptionists && locConfig.receptionists[trackRecId]) || {};
+        const trackRecName = trackRec.receptionistName || trackRecId || '未指定';
+
         summary.push({
             name: vu.name,
+            idBase64: vu.idBase64,
             idMask: idMask,
             lastDate: vu.maxEndTs === 0 ? "无记录" : getFormattedDate(vu.maxEndTs),
             status: statusText,
             class: statusClass,
-            customHtml: customHtml // 👈 绑定我们新写的精美标签
+            // 🌟 谁在接 + 他这条轨迹的规则，供"一人一行"聚合用
+            recName: trackRecName,
+            ruleText: '≤' + threshold + '天续' + addDays + '天',
+            trackType: vu.type,
+            customHtml: customHtml
         });
 
         vu.currentEndTs = currentEndTs;
@@ -423,15 +446,17 @@ const calculatePlan = (idStatusMap, locConfig) => {
                 if (vuGroup.length === 0) return;
 
                 const idsBase64 = vuGroup.map(v => v.idBase64);
-                const names = vuGroup.map(v => v.name);
+                // 去掉轨迹标记里的 ⭐，显示干净的人名
+                const names = vuGroup.map(v => String(v.name).replace(/\s*⭐$/, ''));
                 const customConf = isCustom ? vuGroup[0].customConf : null;
 
                 const { jsonStr, fullPostBody } = locConfig.buildPayload(idsBase64, cursorTs, locConfig, customConf);
 
-                let displayPeople = names.join(", ");
-                if (isCustom && customConf && customConf.receptionistName) {
-                    displayPeople += ` (🚀 独立专单 -> 接待人: ${customConf.receptionistName})`;
-                }
+                // 谁的单，就写谁在前
+                const recLabel = (isCustom && customConf && customConf.receptionistName)
+                    ? customConf.receptionistName
+                    : ((locConfig.receptionists && locConfig.receptionists[locConfig.normalReceptionistId] || {}).receptionistName || '未指定');
+                const displayPeople = recLabel + '：' + names.join('、');
 
                 requests.push({
                     ts: cursorTs,
@@ -453,12 +478,38 @@ const calculatePlan = (idStatusMap, locConfig) => {
     }
 
 
-    return { summary, requests, targetDate: getFormattedDate(globalTargetTs) };
+    // 🌟 按人聚合：一个人无论挂几个接待人，实时状态里只占一行
+    const personMap = new Map();
+    summary.forEach(s => {
+        let p = personMap.get(s.idBase64);
+        if (!p) {
+            p = {
+                name: String(s.name || '').replace(/\s*⭐$/, ''),
+                idBase64: s.idBase64,
+                idMask: s.idMask,
+                tracks: []
+            };
+            personMap.set(s.idBase64, p);
+        }
+        p.tracks.push({
+            recName: s.recName,
+            ruleText: s.ruleText,
+            lastDate: s.lastDate,
+            status: s.status,
+            class: s.class
+        });
+    });
+    const summaryByPerson = [...personMap.values()];
+
+    return { summary, summaryByPerson, requests, targetDate: getFormattedDate(globalTargetTs) };
 };
 // ==========================================
 // 🌟 [新增] 「审核中」单据零消耗提速与最少包智能整合算法
 // ==========================================
-const calculatePendingPlan = (idStatusMap, locConfig) => {
+const calculatePendingPlan = (idStatusMap, locConfig, opts = {}) => {
+    // 同上：显式停用的人不参与待处理计划
+    const disabledIds = (opts && opts.disabledIds instanceof Set) ? opts.disabledIds : null;
+
     const pendingItems = [];
 
     // 计算今天的零点时间戳 (北京时间)
@@ -470,6 +521,7 @@ const calculatePendingPlan = (idStatusMap, locConfig) => {
     // 1. 内存极速遍历：提取所有处于审核中 (flowStatus === '1') 的有效单据
     for (const [id, records] of Object.entries(idStatusMap)) {
         const idBase64 = Buffer.from(id).toString('base64');
+        if (disabledIds && disabledIds.has(idBase64)) continue;
         const personInfo = locConfig.personDb[idBase64];
         if (!personInfo) continue;
 
