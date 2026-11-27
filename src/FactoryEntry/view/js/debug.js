@@ -6,13 +6,13 @@ const loadedLocs = {};
 
 // 渲染请求包列表（由后端 renderRequests 迁移而来）
 function renderRequests(requests, loc) {
-    if (requests.length === 0) return '<div style="padding:15px; text-align:center; color:#999; border:1px dashed #ddd; border-radius:8px; font-size:0.8rem;">无需发送数据包</div>';
+    if (requests.length === 0) return '<div class="empty-state">无需发送数据包</div>';
     return requests.map((req) => `
     <div class="request-item">
         <details>
             <summary class="req-header">
-                <div class="req-header-top"><strong>📅 ${req.targetDate}</strong></div>
-                <div class="req-header-people">👥 ${req.people}</div>
+                <span class="req-date">${req.targetDate}</span>
+                <span class="req-people">${req.people}</span>
             </summary>
             <div class="code-section">
                 <div class="code-toolbar">
@@ -20,15 +20,15 @@ function renderRequests(requests, loc) {
                         <button class="tab-btn active" onclick="switchTab(this, 0)">Raw JSON</button>
                         <button class="tab-btn" onclick="switchTab(this, 1)">Encoded Body</button>
                     </div>
-                    <button class="send-btn batch-send-btn" data-loc="${loc}" data-date="${req.targetDate}" data-people="${req.people}" data-encoded="${encodeURIComponent(req.encodedBody).replace(/'/g, "%27")}" onclick="sendPayload(event, '${loc}', '${req.targetDate}', '${req.people}', '${encodeURIComponent(req.encodedBody).replace(/'/g, "%27")}')">🚀 确认发送该包</button>
+                    <button class="send-btn batch-send-btn" data-loc="${loc}" data-date="${req.targetDate}" data-people="${req.people}" data-encoded="${encodeURIComponent(req.encodedBody).replace(/'/g, "%27")}" onclick="sendPayload(event, '${loc}', '${req.targetDate}', '${req.people}', '${encodeURIComponent(req.encodedBody).replace(/'/g, "%27")}')">发送此包</button>
                 </div>
                 <div class="code-content active">
-                    <button class="copy-btn" onclick="copyText(this, '${encodeURIComponent(req.rawJson).replace(/'/g, "%27")}')">Copy</button>
-                    <pre style="color:#a5d6ff;">${req.rawJson}</pre>
+                    <button class="copy-btn" onclick="copyText(this, '${encodeURIComponent(req.rawJson).replace(/'/g, "%27")}')">复制</button>
+                    <pre class="code-json">${req.rawJson}</pre>
                 </div>
                 <div class="code-content">
-                    <button class="copy-btn" onclick="copyText(this, '${encodeURIComponent(req.encodedBody).replace(/'/g, "%27")}')">Copy</button>
-                    <pre style="color:#ffae57; white-space:pre-wrap; word-break:break-all;">${req.encodedBody}</pre>
+                    <button class="copy-btn" onclick="copyText(this, '${encodeURIComponent(req.encodedBody).replace(/'/g, "%27")}')">复制</button>
+                    <pre class="code-body">${req.encodedBody}</pre>
                 </div>
             </div>
         </details>
@@ -47,37 +47,41 @@ function renderDebugContent(data) {
     const personList = data.personList;
 
     const safetyBadge = safetyCheck.safe
-        ? '<span style="background:#ecfdf5; color:#059669; padding:4px 8px; border-radius:4px; border:1px solid #a7f3d0; font-size:0.8rem;">✅ 安全 (Ready)</span>'
-        : '<span style="background:#fef2f2; color:#dc2626; padding:4px 8px; border-radius:4px; border:1px solid #fecaca; font-size:0.8rem;">❌ 熔断 (BLOCKED)</span>';
+        ? '<span class="pill ok">安全 · Ready</span>'
+        : '<span class="pill bad">熔断 · BLOCKED</span>';
 
     let realQueueHTML = '';
     if (safetyCheck.safe) {
-        realQueueHTML = `<h3 style="font-size:0.9rem; margin-bottom:10px; color:#374151;">🚀 待发送队列 (${realPlan.requests.length})</h3>${renderRequests(realPlan.requests, loc)}`;
+        realQueueHTML = `<div class="queue-head"><h3>待发送队列</h3><span class="count">${realPlan.requests.length} 个包</span></div>${renderRequests(realPlan.requests, loc)}`;
     } else {
-        realQueueHTML = `<div class="blocked-overlay"><div style="font-size:1.5rem; margin-bottom:10px;">⛔</div><div style="font-weight:bold; font-size:1.1rem; margin-bottom:5px;">队列已被安全拦截</div><div style="font-size:0.85rem; opacity:0.8;">${safetyCheck.reason}<br>本次执行<b>绝对不会</b>发送任何请求。</div></div>`;
+        realQueueHTML = `<div class="blocked-overlay"><div class="blocked-title">队列已被安全拦截</div><div class="blocked-sub">${safetyCheck.reason}<br>本次执行<b>绝对不会</b>发送任何请求。</div></div>`;
     }
 
     const personCheckboxes = personList.map(p => {
-        const name = p.name + (p.hasCustom ? ' ⭐' : '');
-        return `<label style="font-size:0.85rem; display:flex; align-items:center; gap:4px; ${p.isActive ? '' : 'opacity:0.5;'}"><input type="checkbox" class="person-cb-${loc}" value="${p.base64Id}" ${p.isActive ? 'checked' : ''}>${name} ${p.isActive ? '' : '(停用)'}</label>`;
+        const star = p.hasCustom ? '<span class="star" title="有专属续期规则">★</span>' : '';
+        const offTag = p.isActive ? '' : '<span class="off-tag">停用</span>';
+        return `<label class="person-chip${p.isActive ? '' : ' off'}"><input type="checkbox" class="person-cb-${loc}" value="${p.base64Id}" ${p.isActive ? 'checked' : ''}>${p.name}${star}${offTag}</label>`;
     }).join('');
 
     return `
-        <h1><span>🔧 [${title}] 自动续期调试</span> ${safetyBadge}</h1>
+        <div class="page-head">
+            <h1 class="page-title">${title}厂区 · 自动续期调试</h1>
+            ${safetyBadge}
+        </div>
 
-        ${!safetyCheck.safe ? `<div class="error-banner">⛔ 熔断警告: ${safetyCheck.reason}</div>` : ''}
+        ${!safetyCheck.safe ? `<div class="error-banner">${safetyCheck.reason}</div>` : ''}
 
-        <div class="panel">
-            <h2><span>📊 实时状态 (推演至: ${realPlan.targetDate})</span></h2>
+        <section class="panel">
+            <h2><span>实时状态</span><span class="meta">推演至 ${realPlan.targetDate}</span></h2>
             <div class="stat-grid">
                 <div class="stat-item"><div class="stat-val">${stats.total}</div>总查询人数</div>
-                <div class="stat-item"><div class="stat-val" style="color:#059669">${stats.success}</div>接口成功</div>
-                <div class="stat-item"><div class="stat-val" style="color:#dc2626">${stats.error}</div>接口报错</div>
+                <div class="stat-item"><div class="stat-val ok">${stats.success}</div>接口成功</div>
+                <div class="stat-item"><div class="stat-val bad">${stats.error}</div>接口报错</div>
                 <div class="stat-item"><div class="stat-val">${stats.noData}</div>查询无记录</div>
             </div>
             <div class="table-wrapper">
                 <table class="person-table">
-                    <thead><tr><th style="width:150px">姓名</th><th>由谁接 · 有效期止 · 状态 · 规则</th></tr></thead>
+                    <thead><tr><th>姓名</th><th>接待人 / 有效期止 / 状态 / 规则</th></tr></thead>
                     <tbody>
                         ${(realPlan.summaryByPerson || realPlan.summary || []).map(p => {
                             const tracks = p.tracks || [{ recName: p.recName || '-', lastDate: p.lastDate, status: p.status, class: p.class, ruleText: p.ruleText || '' }];
@@ -95,53 +99,57 @@ function renderDebugContent(data) {
                 </table>
             </div>
             ${realQueueHTML}
-        </div>
+        </section>
 
-        <div class="panel" style="border-top: 4px solid #10b981;">
-            <h2>🛠️ 自定义报文生成器</h2>
-            <div style="margin-bottom: 10px; font-size: 0.85rem; color: #4b5563;">自由选择人员和日期，生成特定组合的提交报文用于测试或手动发送。</div>
-            <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:15px;">
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <strong>📅 起止日期:</strong>
-                    <input type="date" id="customStartDate-${loc}" style="padding:6px; border-radius:4px; border:1px solid #ccc; flex:1; min-width:120px;">
-                    <span style="color:#64748b; font-weight:bold;">至</span>
-                    <input type="date" id="customEndDate-${loc}" style="padding:6px; border-radius:4px; border:1px solid #ccc; flex:1; min-width:120px;">
+        <section class="panel">
+            <h2><span>自定义报文生成器</span></h2>
+            <p class="panel-desc">自由选择人员和日期，生成特定组合的提交报文，用于测试或手动发送。</p>
+            <div class="gen-form">
+                <div class="form-row date-row">
+                    <span class="form-label">起止日期</span>
+                    <input type="date" id="customStartDate-${loc}">
+                    <span class="form-sep">至</span>
+                    <input type="date" id="customEndDate-${loc}">
                 </div>
-                <div>
-                    <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
-                        <strong>👥 选择人员:</strong>
-                        <button type="button" onclick="selectAllPersons('${loc}')" style="padding:2px 10px; background:#f3f4f6; border:1px solid #d1d5db; border-radius:5px; cursor:pointer; font-size:0.8rem; color:#374151;">全选</button>
-                        <button type="button" onclick="invertPersons('${loc}')" style="padding:2px 10px; background:#f3f4f6; border:1px solid #d1d5db; border-radius:5px; cursor:pointer; font-size:0.8rem; color:#374151;">反选</button>
+                <div class="person-field">
+                    <div class="form-row">
+                        <span class="form-label">选择人员</span>
+                        <button type="button" class="ghost-btn" onclick="selectAllPersons('${loc}')">全选</button>
+                        <button type="button" class="ghost-btn" onclick="invertPersons('${loc}')">反选</button>
                     </div>
-                    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; background:#f9fafb; padding:10px; border-radius:6px; border:1px solid #e5e7eb;">${personCheckboxes}</div>
+                    <div class="person-picker">${personCheckboxes}</div>
                 </div>
-                <button onclick="generateCustom('${loc}')" style="padding:8px 15px; background:#10b981; color:white; border:none; border-radius:6px; cursor:pointer; font-weight:bold; align-self:flex-start;">⚡ 立即生成报文</button>
+                <div class="form-row">
+                    <button class="primary-btn" onclick="generateCustom('${loc}')">生成报文</button>
+                </div>
             </div>
-            <div id="customResult-${loc}" style="display:none;"></div>
-        </div>
+            <div id="customResult-${loc}" class="custom-result" style="display:none;"></div>
+        </section>
 
-        <div class="panel" style="border-top: 4px solid #f59e0b; background: linear-gradient(to bottom, #ffffff, #fffbeb); margin-bottom: 20px;">
-            <h2><span>⏳ [智能拼车] 「审核中」单据一键扫描与重推</span><span style="background:#fef3c7; color:#d97706; padding:2px 8px; border-radius:99px; font-size:0.75rem; border:1px solid #fde047; font-weight:normal;">⚡ 零耗时 / 内存无损解析</span></h2>
-            <div style="margin-bottom: 12px; font-size: 0.85rem; color: #4b5563; line-height: 1.5;">针对部分单据卡在 <code>flowStatus === '1' (审核中)</code> 状态未同步通过的问题，系统已在底层数据拉取时<b>零额外服务器开销</b>地过滤了所有待办人员，并严格按照<b>「到访时间 + 接待人规则」</b>压缩并整合为最少数量的数据包。</div>
-            <div style="display:flex; justify-content:space-between; align-items:center; background: #fef3c7; padding:12px 16px; border-radius:8px; border:1px solid #fde047; margin-bottom:15px; flex-wrap:wrap; gap:10px;">
-                <div style="color:#92400e; font-size: 0.9rem;">🎯 内存扫描发现 <b>${pendingPlan.totalPendingCount}</b> 人次处于审核中，智能整合为 <b>${pendingPlan.requests.length}</b> 个最优数据包</div>
-                <button onclick="togglePendingBox('${loc}')" id="btn-toggle-pending-${loc}" style="background: linear-gradient(135deg, #f59e0b, #d97706); color: white; border: none; padding: 8px 16px; border-radius: 6px; font-size: 0.85rem; font-weight: bold; cursor: pointer; box-shadow: 0 2px 4px rgba(217,119,6,0.25); transition: all 0.2s;">⚡ 一键生成并展开整合包 (${pendingPlan.requests.length})</button>
+        <section class="panel is-warn">
+            <h2><span>「审核中」单据一键扫描与重推</span><span class="pill warn">零额外请求</span></h2>
+            <p class="panel-desc">针对部分单据卡在 <code>flowStatus === '1'</code>（审核中）未同步通过的问题，系统在拉取底层数据时已零额外开销地过滤出全部待办人员，并按「到访时间 + 接待人规则」压缩为最少数量的数据包。</p>
+            <div class="notice">
+                <div class="notice-line">
+                    <span>内存扫描发现 <b>${pendingPlan.totalPendingCount}</b> 人次处于审核中，整合为 <b>${pendingPlan.requests.length}</b> 个数据包</span>
+                    <button onclick="togglePendingBox('${loc}')" id="btn-toggle-pending-${loc}" class="ghost-btn">⚡ 一键生成并展开整合包 (${pendingPlan.requests.length})</button>
+                </div>
             </div>
-            <div id="pending-box-${loc}" style="display: none; animation: fadeIn 0.3s ease;">
-                ${pendingPlan.requests.length > 0 ? `<div style="display:flex; justify-content:flex-end; margin-bottom:10px;"><button onclick="sendAllBatch(this, '${loc}')" class="batch-send-btn-pending" style="background: linear-gradient(135deg, #ef4444, #dc2626); color: white; border: none; padding: 8px 16px; border-radius: 6px; font-size: 0.85rem; font-weight: bold; cursor: pointer; box-shadow: 0 2px 4px rgba(239,68,68,0.25);">🚀 一键重推全部审核中数据包 (${pendingPlan.requests.length})</button></div>${renderRequests(pendingPlan.requests, loc)}` : `<div style="padding:25px; text-align:center; background:#fff; border:1px dashed #fcd34d; border-radius:8px; color:#b45309; font-size:0.9rem;">🎉 <b>太棒了！</b>当前该厂区所有有效名单中，没有任何滞留在「审核中」状态的单据！</div>`}
+            <div id="pending-box-${loc}" class="pending-box" style="display: none;">
+                ${pendingPlan.requests.length > 0 ? `<div class="batch-row"><button onclick="sendAllBatch(this, '${loc}')" class="send-btn batch-send-btn-pending">一键重推全部审核中数据包 (${pendingPlan.requests.length})</button></div>${renderRequests(pendingPlan.requests, loc)}` : `<div class="empty-state ok">当前该厂区所有有效名单中，没有滞留在「审核中」状态的单据。</div>`}
             </div>
-        </div>
+        </section>
 
-        <div class="panel" style="border-top: 4px solid #9333ea;">
+        <section class="panel">
             <details class="sim-box">
                 <summary>
-                    <span>🔮 全员无记录模拟 (Force Sync)</span>
+                    <span>全员无记录模拟（Force Sync）</span>
                     <span class="sim-count">${simulatedPlan.requests.length} 个包</span>
                 </summary>
-                <p style="font-size:0.8rem; color:#666; margin:10px 0;">假设数据库清空，系统将从"今天"开始生成完整对齐计划。（此区域仅为逻辑验证，不受熔断影响）</p>
+                <p class="panel-desc">假设数据库清空，系统将从「今天」开始生成完整对齐计划；此区域仅为逻辑验证，不受熔断影响。</p>
                 ${renderRequests(simulatedPlan.requests, loc)}
             </details>
-        </div>
+        </section>
     `;
 }
 
@@ -189,15 +197,11 @@ function switchTab(btn, index) {
 function togglePendingBox(loc) {
     const box = document.getElementById('pending-box-' + loc);
     const btn = document.getElementById('btn-toggle-pending-' + loc);
-    if (box.style.display === 'none') {
-        box.style.display = 'block';
-        btn.innerHTML = '🔼 收起「审核中」整合包';
-        btn.style.background = 'linear-gradient(135deg, #64748b, #475569)';
-    } else {
-        box.style.display = 'none';
-        btn.innerHTML = '⚡ 一键生成并展开整合包';
-        btn.style.background = 'linear-gradient(135deg, #f59e0b, #d97706)';
-    }
+    if (!btn.dataset.label) btn.dataset.label = btn.innerHTML;
+    const open = box.style.display === 'none';
+    box.style.display = open ? 'block' : 'none';
+    btn.innerHTML = open ? '收起整合包' : btn.dataset.label;
+    btn.classList.toggle('is-open', open);
 }
 
 function selectAllPersons(loc) {
@@ -236,12 +240,12 @@ async function generateCustom(loc) {
             const resultDiv = document.getElementById('customResult-' + loc);
             let html = '';
             if (data.requests.length > 0) {
-                html += '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; background: linear-gradient(to right, #eff6ff, #e0e7ff); padding:12px 18px; border-radius:10px; border:1px solid #bfdbfe; box-shadow: 0 2px 4px rgba(0,0,0,0.02);"><div style="color:#1e40af; font-size: 0.95rem;"><strong style="font-size: 1.1rem;">✨ 报文就绪</strong><br>共生成 <b>' + data.requests.length + '</b> 个数据包，点击右侧即可自动化批量提交</div><button onclick="sendAllBatch(this, \'' + loc + '\')" style="background: linear-gradient(135deg, #3b82f6, #2563eb); color: white; border: none; padding: 10px 20px; border-radius: 8px; font-size: 0.95rem; font-weight: bold; cursor: pointer; box-shadow: 0 4px 6px rgba(37,99,235,0.25); transition: all 0.2s ease;">🚀 一键发送全部</button></div>';
+                html += '<div class="batch-bar"><div class="batch-text"><b>报文就绪</b><span>共生成 ' + data.requests.length + ' 个数据包</span></div><button onclick="sendAllBatch(this, \'' + loc + '\')" class="send-btn">一键发送全部</button></div>';
             }
             html += renderRequests(data.requests, loc);
             resultDiv.innerHTML = html;
             if (isSingleDay) {
-                resultDiv.insertAdjacentHTML('afterbegin', '<div style="background:#fef9c3; color:#b45309; padding:8px; border-radius:6px; margin-bottom:10px; font-size:0.85rem; text-align:center; border:1px solid #fde047;">ℹ️ 未选择结束日期，已默认生成单日（1天）的报文</div>');
+                resultDiv.insertAdjacentHTML('afterbegin', '<div class="note">未选择结束日期，已按单日（1 天）生成报文</div>');
             }
             resultDiv.querySelectorAll('details').forEach(d => d.open = true);
             resultDiv.style.display = 'block';
@@ -336,7 +340,7 @@ window.onload = async () => {
     ).join('');
 
     document.getElementById('contents').innerHTML = locs.map((l, i) =>
-        `<div id="content-${l.loc}" class="loc-content ${i === 0 ? 'active' : ''}"><div style="padding: 60px 20px; text-align: center; color: #64748b; font-weight: bold; background: #fff; border-radius: 12px; border: 1px solid #e5e7eb; box-shadow: 0 1px 3px rgba(0,0,0,0.05); margin-top: 10px;"><div style="font-size: 2rem; margin-bottom: 15px; animation: pulse 1.5s infinite;">⏳</div><div style="font-size: 1.1rem;">正在前往 ${l.loc} 厂区拉取底层数据...</div><div style="font-size: 0.85rem; opacity: 0.7; margin-top: 8px;">根据名单人数，可能需要几秒钟时间，请稍候</div></div></div>`
+        `<div id="content-${l.loc}" class="loc-content ${i === 0 ? 'active' : ''}"><div class="loading-box"><div class="loading-dot"></div><div class="loading-title">正在拉取 ${l.title} 厂区数据…</div><div class="loading-sub">按名单人数，通常需要几秒</div></div></div>`
     ).join('');
 
     loadLocData(locs[0].loc);
