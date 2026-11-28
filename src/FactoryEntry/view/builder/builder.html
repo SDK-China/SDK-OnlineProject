@@ -136,8 +136,8 @@
 
     <div class="safe">
         🔒 「上传证件」「查工号」「生成代码」都<b>不会发包</b>；
-        <b>只有</b>勾选「同时生成入厂申请」并点「保存到数据库」时，才会真实提交访客单（<b>区间里每天一张</b>）。
-        勾选它<b>不会</b>顺带开启自动续期 —— 那是上面那个单独的勾，默认关着。
+        <b>只有</b>勾选「同时生成入厂申请」并点「保存到数据库」时，才会真实提交访客单（<b>区间里每天一张</b>）。<br>
+        两个勾是<b>单向</b>的：勾「加入自动续期名单」会<b>强制</b>同时开单；只勾「同时生成入厂申请」<b>不会</b>动续期名单。
     </div>
 
     <div class="b-tabs">
@@ -238,14 +238,15 @@
         <div class="save-box">
             <div class="save-h">💾 直接存进数据库 <span class="save-sub">不用再复制粘贴了</span></div>
             <div class="save-danger">
-                ⚠️ 这是<b>写数据库</b>的操作；如果勾了「同时生成入厂申请」，还会<b>真实提交访客单</b>（所选区间里每天一张），无法撤回。
+                ⚠️ 这是<b>写数据库</b>的操作。勾「同时生成入厂申请」会<b>真实提交访客单</b>（所选区间里每天一张），无法撤回。<br>
+                勾「加入自动续期名单」会<b>强制同时开单</b>——新人没有历史单据，白天不先把单开上，夜里续期会按追赶逻辑把缺的天一次补齐。
             </div>
 
-            <label class="save-chk"><input type="checkbox" id="saveEnable"> 保存后加入<b>自动续期</b>名单
-                <span class="save-warn">（默认不开；勾了之后每天夜里到期才会自动出单）</span></label>
+            <label class="save-chk" id="enableRow"><input type="checkbox" id="saveEnable"> 保存后加入<b>自动续期</b>名单
+                <span class="save-warn" id="enableHint">（默认不开；勾了之后每天夜里到期才会自动出单）</span></label>
 
-            <label class="save-chk"><input type="checkbox" id="saveOpen"> 同时生成入厂申请
-                <span class="save-warn">（默认不开；要开必须输操作密码）</span></label>
+            <label class="save-chk" id="openRow"><input type="checkbox" id="saveOpen"> 同时生成入厂申请
+                <span class="save-warn" id="openHint">（默认不开；要开必须输操作密码）</span></label>
 
             <div class="save-range" id="saveRange" data-off="1">
                 <label class="range-fld"><span>从</span><input type="date" id="openFrom" disabled></label>
@@ -337,6 +338,13 @@
     .save-chk { display: block; font-size: .82rem; color: #374151; margin: 6px 0; cursor: pointer; }
     .save-chk input { margin-right: 6px; }
     .save-warn { color: #b45309; font-size: .74rem; }
+    /* 被「加入自动续期」强制勾上的「同时开单」：勾着、锁住、并把原因写在旁边 */
+    .save-chk.forced { cursor: default; }
+    .save-chk.forced input { cursor: not-allowed; }
+    .save-chk.forced .save-warn { color: #b91c1c; }
+    /* 代码转配置页那张状态条（只读，说明这里不碰续期） */
+    .parse-renew { font-size: 12px; line-height: 1.6; color: #6b7280; background: #f3f4f6;
+        border: 1px solid #e5e7eb; border-radius: 8px; padding: 7px 10px; margin: 8px 0 10px; }
 
     /* 开单区间：日期两块并排 + 一行合计。未勾选时整体压暗，但仍可见 */
     .save-range {
@@ -442,8 +450,7 @@
                 <select id="parseRec"><option value="">加载中…</option></select>
             </div>
             <div id="parseRecInfo" class="rec-info"></div>
-            <label class="save-chk"><input type="checkbox" id="parseEnable"> 保存后加入<b>自动续期</b>名单
-                <span class="save-warn">（默认不开）</span></label>
+            <div class="parse-renew" id="parseRenewInfo">续期名单：解析后显示他现在的状态（本页只入库，不改续期）</div>
             <button type="button" class="rec-btn" style="width:100%;margin-bottom:8px" onclick="parseConfigCode()">🔍 解析代码</button>
             <div id="parseResult" class="parse-result"></div>
             <button type="button" class="btn-save" id="parseSaveBtn" onclick="saveParsed()" style="display:none">💾 保存到数据库</button>
@@ -961,6 +968,7 @@ function switchPane(btn) {
     var state = 0;          // 0=未比对 1=已比对待确认 2=待发包确认
     var lastCheck = null;
     var openPwd = "";       // 勾选「同时生成入厂申请」时验过的密码，保存时直接复用
+    var renewOrig = false;  // 比对出来的"原本在不在续期名单"：只有从"不在"变"在"才算"加入续期"
 
     function el(id) { return document.getElementById(id); }
     function msg(t, cls) { var m = el("saveMsg"); if (m) { m.textContent = t; m.className = "save-msg " + (cls || ""); } }
@@ -1013,29 +1021,88 @@ function switchPane(btn) {
         to.addEventListener("change", syncRange);
     })();
 
-    // ⛔ 开单默认不开：勾上必须先输对操作密码
-    (function () {
-        var box = el("saveOpen");
-        if (!box) return;
-        box.addEventListener("change", function () {
-            if (!box.checked) { openPwd = ""; syncRange(); return; }
-            var p = prompt("要生成入厂申请，请输入操作密码：\n\n（区间里每天都会真实提交一张访客单，无法撤回）");
-            if (!p) { box.checked = false; openPwd = ""; syncRange(); return; }
-            fetch("/FactoryEntry/Admin/api/login", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ pwd: p })
-            }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (j) {
-                if (!j || !j.ok) {
-                    box.checked = false; openPwd = "";
-                    syncRange();
-                    alert("密码错误，已取消「同时生成入厂申请」");
-                    return;
-                }
-                openPwd = p;
-                syncRange();
-                var r = rangeInfo();
-                msg(r.bad ? r.text : "已确认：保存时会为这段区间每天各提交一张访客单", "warn");
+    // ---------- 两个勾的关系（后端 /save 也是同一套语义） ----------
+    // ① 勾「加入自动续期」= 从"不在名单"变成"在名单"：强制同时开单，并且不许单独取消。
+    //    原因：新人没有历史单据，白天不先把单开上，夜里续期会按追赶逻辑把缺的天一次补齐，
+    //    一开就是几十个包 —— 这正是"加入续期"必须连带开单的唯一理由。
+    //    本来就在名单里的人只是维持原状，不算"加入"，绝不强制开单（否则改个资料就发包）。
+    // ② 只勾「同时生成入厂申请」完全不碰续期：名单原样不动（后端 enable 不传 = 保持不变）。
+    function isAddingRenew() {
+        var rb = el("saveEnable");
+        return !!(rb && rb.checked && !renewOrig);
+    }
+
+    // 勾的状态 → 锁的状态 + 两句说明。任何改动之后都必须调一次
+    function syncGate() {
+        var rb = el("saveEnable"), ob = el("saveOpen");
+        if (!rb || !ob) return;
+        var adding = isAddingRenew();
+        if (adding) ob.checked = true;          // 续期 ⇒ 强制开单
+        ob.disabled = adding;                   // 强制时不给取消
+        var row = el("openRow");
+        if (row) row.className = "save-chk" + (adding ? " forced" : "");
+        var oh = el("openHint");
+        if (oh) oh.innerHTML = adding
+            ? "（勾了<b>自动续期</b> → 强制开单，取消续期才能关掉）"
+            : "（默认不开；要开必须输操作密码，<b>不影响</b>自动续期）";
+        var eh = el("enableHint");
+        if (eh) eh.innerHTML = renewOrig
+            ? "（当前<b>已加入</b>；取消勾选会把他移出续期名单）"
+            : "（勾了每天夜里到期自动出单，并<b>强制同时开单</b>）";
+        syncRange();
+    }
+
+    // 勾开单必须先验操作密码；验过就缓存，保存时直接复用，不再问第二遍
+    function askOpenPwd() {
+        if (openPwd) return Promise.resolve(true);
+        var p = prompt("要生成入厂申请，请输入操作密码：\n\n（所选区间里每天都会真实提交一张访客单，无法撤回）");
+        if (!p) return Promise.resolve(false);
+        return fetch("/FactoryEntry/Admin/api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pwd: p })
+        }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (j) {
+            if (!j || !j.ok) { alert("密码错误，已取消「同时生成入厂申请」"); return false; }
+            openPwd = p;
+            return true;
+        }).catch(function () {
+            alert("密码校验失败（网络或服务异常），已取消");
+            return false;
+        });
+    }
+
+    function noteOpenConfirmed() {
+        var r = rangeInfo();
+        msg(r.bad ? r.text : "已确认：保存时会为这段区间每天各提交一张访客单", "warn");
+    }
+
+    (function wireGate() {
+        var rb = el("saveEnable"), ob = el("saveOpen");
+        if (!rb || !ob) return;
+
+        // 勾/取消「加入自动续期」
+        rb.addEventListener("change", function () {
+            if (!rb.checked) {          // 取消续期：开单保持现状，只是不再强制（也不清已验的密码）
+                syncGate();
+                return;
+            }
+            syncGate();                 // 先把开单勾上，再验密码
+            if (openPwd) { noteOpenConfirmed(); return; }
+            askOpenPwd().then(function (ok) {
+                if (!ok) { rb.checked = false; ob.checked = false; openPwd = ""; }
+                syncGate();
+                if (ok) noteOpenConfirmed();
+            });
+        });
+
+        // 单独勾/取消「同时生成入厂申请」
+        ob.addEventListener("change", function () {
+            if (!ob.checked) { openPwd = ""; syncGate(); return; }
+            if (openPwd) { syncGate(); noteOpenConfirmed(); return; }
+            askOpenPwd().then(function (ok) {
+                if (!ok) { ob.checked = false; openPwd = ""; }
+                syncGate();
+                if (ok) noteOpenConfirmed();
             });
         });
     })();
@@ -1096,11 +1163,16 @@ function switchPane(btn) {
             else if (j.recSource === "company") lines.push("🆕 接待人未入库，保存时会新建：" + ((j.recInfo && (j.recInfo.receptionistName || j.recInfo.name)) || f.recId));
             else lines.push("❌ 查不到接待人工号，无法保存");
 
+            // 覆盖保存时把勾还原成他现在的真实状态，别用"默认不勾"顺手把老员工的续期关掉。
+            // renewOrig 决定这次算不算"加入续期"：本来就在名单里的人只是维持原状，不强制开单
+            // ⛔ 只有"库里已存在这个人"才回填勾——回填新人会把他自己勾的续期抹掉，
+            //    紧接着 syncGate 又会把"强制开单"松开，结果是"勾了续期、存进去却没进名单、单照样开"。
+            renewOrig = j.personExists ? !!j.renewEnabled : false;
             if (j.personExists) {
+                if (el("saveEnable")) el("saveEnable").checked = renewOrig;
                 lines.push("当前状态：自动续期 " + (j.renewEnabled ? "已开启" : "未开启") + " · 访客通 " + (j.vqEnabled ? "已开启" : "未开启"));
-                // 覆盖保存时把勾还原成他现在的真实状态，别用"默认不勾"顺手把老员工的续期关掉
-                if (el("saveEnable")) el("saveEnable").checked = !!j.renewEnabled;
             }
+            syncGate();
 
             if (!j.canSave) {
                 msg(lines.join("\n"), "err");
@@ -1274,7 +1346,15 @@ function switchPane(btn) {
     function doSave() {
         var f = readForm();
         if (!f) return;
-        var pwd = (f.open && openPwd) ? openPwd : prompt("请输入操作密码：");
+        // 已勾开单且验过密码 → 直接复用；没验过就补问一次，提示里写清这次会发生什么
+        var pwd;
+        if (f.open && openPwd) pwd = openPwd;
+        else if (f.open) {
+            var rr = rangeInfo();
+            pwd = prompt("这次保存会真实提交 " + (rr.bad ? "若干" : rr.days) + " 张入厂申请（每天一张，无法撤回）。\n\n请输入操作密码：");
+        } else {
+            pwd = prompt("请输入操作密码：");
+        }
         if (!pwd) { resetBtn("💾 保存到数据库", ""); state = 0; return; }
 
         var btn = el("saveBtn");
@@ -1296,7 +1376,8 @@ function switchPane(btn) {
             if (!j.ok) throw new Error(j.msg || "保存失败");
             var out = "✅ 已保存：" + j.name + " → " + (j.receptionist.name || j.receptionist.id);
             if (j.receptionist.created) out += "（接待人已新建入库）";
-            out += "\n自动续期：" + (j.renewEnabled ? "已加入（到期会自动出单）" : "未加入");
+            out += "\n自动续期：" + (j.renewEnabled ? "已加入（到期会自动出单）"
+                : (j.renewChanged ? "已移出" : "未加入"));
             out += "\n访客通：" + (j.vqEnabled ? "已开启" : "未开启");
             if (f.open) out += "\n下面开始逐张提交开单，别关页面。";
             msg(out, "ok");
@@ -1321,10 +1402,10 @@ function switchPane(btn) {
     document.addEventListener("DOMContentLoaded", function () {
         var btn = el("saveBtn");
         if (btn) btn.addEventListener("click", window.saveToDb);
-        if (el("saveOpen")) syncRange();
+        if (el("saveOpen")) syncGate();
     });
     // 脚本在 body 末尾，元素已经在，直接同步一次（DOMContentLoaded 只是兜底）
-    if (el("saveOpen")) syncRange();
+    if (el("saveOpen")) syncGate();
 })();
 
 // ==========================================
@@ -1555,7 +1636,6 @@ function switchPane(btn) {
         if (!recId) return msg("请填接待人工号", "err");
         var loc = el("parseLoc").value;
         var locName = loc === "PengDing" ? "鹏鼎" : "礼鼎";
-        var enable = el("parseEnable").checked;
 
         // 🔍 先比对：这个证件号是不是已经在库里
         msg("正在比对数据库…", "");
@@ -1583,12 +1663,17 @@ function switchPane(btn) {
                 ? "✅ 接待人已在库：" + ((ck.recInfo && ck.recInfo.receptionistName) || recId)
                 : "🆕 接待人未入库，保存时会新建");
 
+            // 本页只入库、不碰续期：把真实状态摆出来，免得以为这里勾了什么
+            var ri = el("parseRenewInfo");
+            if (ri) ri.innerHTML = "续期名单：<b>" + (ck.renewEnabled ? "已在名单（保存后保持）" : "未加入（保存后也不会加）")
+                + "</b>　·　要开续期请用「录入人员」页（那边会强制同时开单）";
+
             var tip = "即将保存到数据库：\n\n"
                 + "厂区：" + locName + "\n"
                 + "姓名：" + (parsed.name || "") + "\n"
                 + "证件号：" + (parsed.idNo || "") + "\n"
                 + "接待人：" + recId + "\n"
-                + "参与续期：" + (enable ? "开启" : "关闭") + "\n\n"
+                + "续期名单：保持原样（本页不修改）" + "\n\n"
                 + lines.join("\n") + "\n\n"
                 + (ck.personExists ? "⚠️ 会覆盖同名人员的原有资料，不可恢复。\n\n" : "")
                 + "确认？";
@@ -1606,7 +1691,6 @@ function switchPane(btn) {
     function doParseSave(pwd) {
         var recId = (el("parseRec").value || "").trim();
         var loc = el("parseLoc").value;
-        var enable = el("parseEnable").checked;
 
         var btn = el("parseSaveBtn");
         btn.disabled = true; btn.textContent = "保存中…";
@@ -1615,14 +1699,15 @@ function switchPane(btn) {
             body: JSON.stringify({
                 loc: loc, pwd: pwd,
                 entry: parsed.entry, key: parsed.key, name: parsed.name,
-                receptionistId: recId, enable: enable, openToday: false,
+                // ⛔ 不传 enable：本页只入库，续期名单保持原样（传 false 会把已在名单里的人踢出去）
+                receptionistId: recId, openToday: false,
                 allowOverwrite: true   // 前面已要求手输「覆盖」才走到这里
             })
         }).then(function (r) { return r.json(); }).then(function (j) {
             if (!j.ok) throw new Error(j.msg || "保存失败");
             msg("✅ 已入库：" + j.name + " → " + (j.receptionist.name || j.receptionist.id)
                 + (j.receptionist.created ? "（接待人已新建）" : "")
-                + "\n参与续期：" + (j.enabled ? "已开启" : "已关闭"), "ok");
+                + "\n续期名单：" + (j.renewChanged ? "已改动" : (j.renewEnabled ? "原本就在名单里（未改动）" : "未加入（未改动）")), "ok");
             btn.disabled = false; btn.textContent = "💾 保存到数据库";
         }).catch(function (e) {
             msg("❌ " + e.message, "err");

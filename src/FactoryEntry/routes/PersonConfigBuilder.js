@@ -448,10 +448,15 @@ router.post('/save', express.json(), async (req, res) => {
 
         const payload = body.payload || {};
         const recIdRaw = String(body.receptionistId || '').trim();
-        // ⛔ 「参与自动续期」默认不开：只有显式 enable === true 才写续期名单。
-        //    以前写成 body.enable !== false，等于"不传就是开"，界面一勾开单就把人塞进续期，
-        //    第二天夜里就开始自动出单 —— 这正是要杜绝的隐式开启。
-        const enable = body.enable === true;
+        // ⛔ 「参与自动续期」是三态，不是布尔：
+        //      true  = 加入续期名单（界面会强制同时开单，这里只负责写名单）
+        //      false = 明确移出
+        //      不传  = 保持原样 ← 只入库 / 只开单的保存都必须走这条
+        //    两种历史写法都是错的：body.enable !== false 等于"不传就是开"；每存必写等于
+        //    "改个资料、开个单就能把人踢出续期"。开单与续期必须彻底解耦。
+        const enableRaw = body.enable;
+        const touchRenew = enableRaw === true || enableRaw === false;
+        const enable = enableRaw === true;
 
         // ⛔ 开单不再走这里：开单要按 5 秒节奏逐张提交、并实时回报每一张，
         //    那是流式接口 /FactoryEntry/Builder/open-range 的事。
@@ -487,6 +492,15 @@ router.post('/save', express.json(), async (req, res) => {
         }
         const key = built.key;
         if (!built.entry || !built.entry.length) throw new Error('人员字段生成失败');
+
+        // 1.5) 先读两份名单的"原状态"，写完才能如实回报改没改
+        //      （开单走的是 /open-range，那边只写访客通、绝不碰续期）
+        const [renewSet, vqList] = await Promise.all([
+            configStore.loadRenewList(loc).catch(() => new Set()),
+            configStore.loadVqList(loc).catch(() => [])
+        ]);
+        const renewWasOn = renewSet.has(key);
+        const vqWasOn = Array.isArray(vqList) && vqList.includes(key);
 
         // 2) 接待人不存在则先入库
         await configStore.hydrate(LOC_CONFIGS, { force: true });
@@ -530,10 +544,22 @@ router.post('/save', express.json(), async (req, res) => {
         });
 
         // 5) 两个名单
-        //    ⛔ 只勾「同时生成入厂申请」绝不会顺带开自动续期：
-        //       续期只认 enable=true；开单只负责把失败风险降到最低 + 开访客通
-        await configStore.setPersonRenew(loc, key, enable);
-        if (enable) await configStore.addPeopleToVq(loc, [key]);
+        //    ⛔ 续期只认显式 enable；不传就一个字都不动。
+        //       加进续期顺带开访客通（查询名单），开单那条路由成功后也会开访客通 ——
+        //       所以"只开单"的保存不会因为这里而改变续期名单。
+        let renewNow = renewWasOn;
+        let vqNow = vqWasOn;
+        if (touchRenew) {
+            if (enable) {
+                await configStore.setPersonRenew(loc, key, true);
+                await configStore.addPeopleToVq(loc, [key]);
+                renewNow = true;
+                vqNow = true;
+            } else {
+                await configStore.setPersonRenew(loc, key, false);
+                renewNow = false;
+            }
+        }
 
         await configStore.hydrate(LOC_CONFIGS, { force: true });
 
@@ -544,9 +570,11 @@ router.post('/save', express.json(), async (req, res) => {
             name: built.name,
             overwritten: existedBefore,
             receptionist: { id: recIdRaw, name: recInfo.receptionistName || '', created: recCreated },
-            enabled: enable,
-            renewEnabled: enable,
-            vqEnabled: enable,
+            enabled: renewNow,
+            renewEnabled: renewNow,
+            renewChanged: renewNow !== renewWasOn,
+            renewTouched: touchRenew,
+            vqEnabled: vqNow,
             // 开单结果在 /open-range 的流里逐张回报
             warnings: built.warnings || []
         });
