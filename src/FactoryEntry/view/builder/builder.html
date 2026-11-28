@@ -1478,7 +1478,6 @@ a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45
         height: 46px; padding: 0 12px; font-size: 16px;
         border-color: #dbe2ec; background: #f8fafc; border-radius: 10px;
     }
-    .fld select { padding-right: 34px; }
     .hint { font-size: 12.5px; line-height: 1.72; margin-top: 10px; }
 
     /* ---------- 附件槽位 ---------- */
@@ -1569,21 +1568,6 @@ a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45
     .b-tabs { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
     .cta { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
 }
-/* ---------- 下拉框：自绘箭头（原生箭头在部分浏览器/主题下几乎看不见） ---------- */
-.fld select, .rec-row select, .save-row select {
-    -webkit-appearance: none; appearance: none;
-    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.4 1.9 6 6.3l4.6-4.4' fill='none' stroke='%2364748b' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 12px center;
-    background-size: 12px 8px;
-    padding-right: 34px !important;
-}
-.fld select:focus, .rec-row select:focus, .save-row select:focus {
-    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.4 1.9 6 6.3l4.6-4.4' fill='none' stroke='%232563eb' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-/* 三星等系统浏览器会强制给 select 加内阴影，抹平 */
-.fld select, .rec-row select, .save-row select { background-clip: padding-box; text-overflow: ellipsis; }
-
 </style>
 </body>
 </html>
