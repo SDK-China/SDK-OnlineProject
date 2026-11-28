@@ -5,22 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>配置管理</title>
     <link rel="stylesheet" href="/lib/css/bootstrap.min.css">
+    <link rel="stylesheet" href="/FactoryEntry/assets/css/nav.css">
     <link rel="stylesheet" href="/FactoryEntry/assets/css/admin.css">
 </head>
 <body class="bg-light">
 
-<nav class="navbar navbar-expand navbar-light bg-white shadow-sm mb-4">
-    <div class="container justify-content-center">
-        <ul class="nav nav-pills gap-1">
-            <li class="nav-item"><a class="nav-link" href="/">🏠 首页</a></li>
-            <li class="nav-item"><a class="nav-link" href="/FactoryEntry/Report/debug.html">🔧 报备调试</a></li>
-            <li class="nav-item"><a class="nav-link" href="/FactoryEntry/Report/auto.html">🚀 自动续期</a></li>
-            <li class="nav-item"><a class="nav-link" href="/FactoryEntry/Query/visitor.html">👥 访客通</a></li>
-            <li class="nav-item"><a class="nav-link" href="/FactoryEntry/Log/log.html">📊 日志</a></li>
-            <li class="nav-item"><a class="nav-link active" href="#">⚙️ 配置管理</a></li>
-        </ul>
-    </div>
-</nav>
+    <div id="feNav"></div>
+    <script src="/FactoryEntry/assets/js/nav.js"></script>
 
 <div id="gate" class="gate">
     <div class="gate-box">
@@ -43,16 +34,18 @@
 
     <div class="tabs" id="tabs"></div>
 
-    <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
+    <div class="d-flex align-items-center gap-2 mb-3 flex-wrap adm-toolbar">
         <input class="form-control adm-search" id="q" placeholder="搜姓名 / 证件号 / 接待人">
-        <span class="text-muted" style="font-size:.78rem">改完立即入库，下一次自动续期生效</span>
+        <button class="btn btn-sm btn-outline-primary adm-audit" onclick="openAudit()"
+                title="查每个人的访客证到期时间，找出已经过期、也不打算续期的人">🩺 访客通体检</button>
+        <span class="text-muted adm-hint">改完立即入库，下一次自动续期生效</span>
     </div>
 
     <div class="bulk" id="bulk" style="display:none">
         <span class="bulk-n" id="bulkN">已选 0 人</span>
         <button class="btn btn-sm btn-light" onclick="pickAllVisible()">全选当前列表</button>
         <button class="btn btn-sm btn-light" onclick="clearPick()">清空</button>
-        <button class="btn btn-sm btn-primary" onclick="openBatchRenew()">选日期开单并开启续期</button>
+        <button class="btn btn-sm btn-primary" onclick="openBatchRenew()">选日期开单</button>
     </div>
 
     <div class="panel">
@@ -94,6 +87,33 @@
                 <button type="button" class="btn btn-light btn-sm" id="renewCancel" data-bs-dismiss="modal">取消（不开）</button>
                 <button type="button" class="btn btn-primary btn-sm" id="renewOk">开单并开启</button>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- 通用确认：危险动作先问一句，把数字写清楚 -->
+<div class="modal fade" id="askDlg" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius:12px; overflow:hidden">
+            <div class="modal-header py-2"><h6 class="modal-title" id="askTitle">确认</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body" id="askBody"></div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-light btn-sm" id="askNo" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary btn-sm" id="askYes">确定</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 访客通体检：谁的访客证已经不用看了 -->
+<div class="modal fade" id="auditDlg" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+        <div class="modal-content" style="border-radius:12px; overflow:hidden">
+            <div class="modal-header py-2"><h6 class="modal-title" id="auditTitle">访客通体检</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body" id="auditBody"></div>
+            <div class="modal-footer py-2" id="auditFoot"></div>
         </div>
     </div>
 </div>
@@ -268,7 +288,7 @@ function renderStats(){
 
 function renderTabs(){
     document.getElementById('tabs').innerHTML=Object.keys(DATA).map(k=>
-        '<button class="tab '+(k===CUR?'active':'')+'" onclick="CUR=\''+k+'\';clearPick();renderAll()">'+esc(DATA[k].title)+'</button>').join('');
+        '<button class="tab '+(k===CUR?'active':'')+'" onclick="CUR=\''+k+'\';resetPick();renderAll()">'+esc(DATA[k].title)+'</button>').join('');
 }
 
 function renderRec(){
@@ -341,14 +361,75 @@ function renderBulk(){
     const t = document.getElementById('bulkN');
     if(t) t.textContent = '已选 ' + n + ' 人';
 }
-function pickAllVisible(){
-    document.querySelectorAll('#peopleTable .row-pick').forEach(c => { c.checked = true; });
-    onPickChange();
-}
-function clearPick(){
+// 只清选择、不弹确认（开单成功后的收尾用）
+function resetPick(){
     PICKED.clear();
     document.querySelectorAll('#peopleTable .row-pick').forEach(c => { c.checked = false; });
     renderBulk();
+}
+
+async function pickAllVisible(){
+    const boxes = [...document.querySelectorAll('#peopleTable .row-pick')];
+    if(!boxes.length) return tip('当前列表是空的', 1);
+    const add = boxes.filter(c => !c.checked).length;
+    if(add){
+        const ok = await askDialog({
+            title: '全选当前列表',
+            html: '当前列表共 <b>' + boxes.length + '</b> 人，其中 <b>' + add + '</b> 人还没选。'
+                + '<br><br>全选是在已选的基础上<b>继续加</b>，不会清掉之前勾的人。',
+            ok: '确认全选 ' + boxes.length + ' 人'
+        });
+        if(!ok) return;
+    }
+    boxes.forEach(c => { c.checked = true; });
+    onPickChange();
+    tip('已选 ' + PICKED.size + ' 人');
+}
+
+async function clearPick(){
+    if(!PICKED.size) return tip('还没有选中任何人');
+    const n = PICKED.size;
+    const ok = await askDialog({
+        title: '清空已选',
+        html: '要取消这 <b style="color:#dc2626">' + n + '</b> 个人的勾选吗？<br><br>只清选择，<b>不会改动任何数据</b>。',
+        ok: '确认清空 ' + n + ' 人'
+    });
+    if(!ok) return;
+    resetPick();
+    tip('已清空选择');
+}
+
+// 通用确认弹层：点「确认」才继续，点关闭 / 按 Esc 都算取消
+function askDialog(opt){
+    return new Promise(function(resolve){
+        const dlg = document.getElementById('askDlg');
+        document.getElementById('askTitle').textContent = opt.title || '确认';
+        document.getElementById('askBody').innerHTML = opt.html || '';
+        const yes = document.getElementById('askYes');
+        const no  = document.getElementById('askNo');
+        yes.textContent = opt.ok || '确定';
+        yes.className = 'btn btn-sm ' + (opt.danger ? 'btn-danger' : 'btn-primary');
+        no.textContent = opt.cancel || '取消';
+        let settled = false;
+        const finish = function(v){
+            if(settled) return;
+            settled = true;
+            yes.onclick = null; no.onclick = null;
+            dlg.removeEventListener('hidden.bs.modal', onHide);
+            // ⚠️ 确认弹层是叠在别的弹层上的。Bootstrap 关掉上层时会把 body 的
+            //    modal-open 一起摘掉，下面的弹层还在，页面就能跟着滚了 —— 这里补回来
+            dlg.addEventListener('hidden.bs.modal', function(){
+                if (document.querySelector('.modal.show')) document.body.classList.add('modal-open');
+            }, { once: true });
+            bootstrap.Modal.getOrCreateInstance(dlg).hide();
+            resolve(v);
+        };
+        const onHide = function(){ finish(false); };
+        yes.onclick = function(){ finish(true); };
+        no.onclick = function(){ finish(false); };
+        dlg.addEventListener('hidden.bs.modal', onHide);
+        bootstrap.Modal.getOrCreateInstance(dlg).show();
+    });
 }
 
 // ---------- 局部更新：拨开关后只动必需的那几处，不重绘整页 ----------
@@ -438,8 +519,10 @@ async function togglePerson(idBase64,el,kind){
     }
 }
 
-// ---------- 开启自动续期：必须先选一天开单 ----------
-// 单人 / 多人都走这里：选一天 → 按接待人分组开单 → 开成才开启续期
+// ---------- 开单：选一段日期，可选同时开启自动续期 ----------
+// 单个人点「自动续期」开关、以及批量「选日期开单」，都走这一个弹层：
+//   mode='renew' → 这是在开自动续期，续期勾选固定为开、不可取消
+//   mode='batch' → 只是开单，续期勾选由用户决定（默认不开）
 let RENEW_CTX = null;
 
 const bjToday = function(){ return new Date(Date.now() + 28800000).toISOString().slice(0, 10); };
@@ -450,68 +533,134 @@ const bjDay = function(n){
 
 function openBatchRenew(){
     const ids = [...PICKED];
-    if(!ids.length) return tip('先勾选要开启的人', 1);
-    openRenewDialog(ids, null);
+    if(!ids.length) return tip('先勾选要开单的人', 1);
+    if(ids.length > 60) return tip('一次最多 60 人', 1);
+    openRenewDialog(ids, null, 'batch');
 }
 
-function openRenewDialog(arg, el){
+function openRenewDialog(arg, el, mode){
     const ids = Array.isArray(arg) ? arg.slice() : [arg];
     const names = ids.map(function(id){ const q = curPerson(id); return q ? q.name : id; });
-    RENEW_CTX = { ids: ids, el: el, busy: false, done: false };
+    const isRenew = mode !== 'batch';
+    if(RENEW_CTX && RENEW_CTX.planTimer) clearTimeout(RENEW_CTX.planTimer);
+    RENEW_CTX = { ids: ids, el: el, mode: isRenew ? 'renew' : 'batch', busy: false, plan: null, planTimer: null };
 
     const today = bjToday(), maxDay = bjDay(30);
-    document.getElementById('renewTitle').textContent = ids.length === 1
-        ? ('开启「' + (names[0] || '该员工') + '」的自动续期')
-        : ('开启这 ' + ids.length + ' 个人的自动续期');
+    document.getElementById('renewTitle').textContent = isRenew
+        ? (ids.length === 1 ? ('开启「' + (names[0] || '该员工') + '」的自动续期') : ('开启这 ' + ids.length + ' 个人的自动续期'))
+        : (ids.length === 1 ? ('给「' + (names[0] || '该员工') + '」开单') : ('给这 ' + ids.length + ' 个人开单'));
 
     document.getElementById('renewBody').innerHTML =
-        '<div class="renew-warn">开启自动续期<b>必须同时开一单</b>，不开单不允许开启。</div>'
+        (isRenew
+            ? '<div class="renew-warn">开启自动续期<b>必须同时开单</b>，开单成功才开启。</div>'
+            : '<div class="renew-warn">这一步会<b>真实提交访客单</b>：区间里每天各一张，无法撤回。</div>')
         + (ids.length > 1
-            ? '<div class="renew-people">' + names.map(function(n){ return '<span class="renew-chip">'+esc(n)+'</span>'; }).join('') + '</div>'
-              + '<div class="renew-rule">按接待人分组开单：<b>同一个接待人的几个人拼成一张单</b>，不同接待人分开开单。</div>'
+            ? '<div class="renew-people">' + names.map(function(n){ return '<span class="renew-chip">' + esc(n) + '</span>'; }).join('') + '</div>'
+              + '<div class="renew-rule">按接待人分组开单：<b>同一个接待人的几个人拼成一张单</b>，不同接待人分开。合计单数见下面。</div>'
             : '')
-        + '<label class="form-label small text-muted mb-1">开哪一天的单</label>'
-        + '<input type="date" id="renewDate" class="form-control form-control-sm" value="' + today + '" min="' + today + '" max="' + maxDay + '">'
-        + '<div class="renew-hint">选哪天就提交哪天的入厂申请 —— <b>真实提交，会创建访客单，无法撤回</b>。<br>开单成功后才开启自动续期；开单失败则保持关闭。</div>'
+        + '<div class="renew-dates">'
+        +   '<label class="renew-fld"><span>从</span><input type="date" id="planFrom" class="form-control form-control-sm" value="' + today + '" min="' + today + '" max="' + maxDay + '"></label>'
+        +   '<label class="renew-fld"><span>到</span><input type="date" id="planTo" class="form-control form-control-sm" value="' + today + '" min="' + today + '" max="' + maxDay + '"></label>'
+        + '</div>'
+        + '<div class="renew-plan" id="planBox">正在估算会开几张单…</div>'
+        + '<label class="renew-chk"><input type="checkbox" id="planRenew"' + (isRenew ? ' checked disabled' : '') + '> 同时开启<b>自动续期</b>'
+        +   '<span class="renew-chk-tip">' + (isRenew
+                ? '（这一步就是开续期，不能取消；只想开单请用「选日期开单」）'
+                : '（不勾就只开单；勾了这些人才会在到期时自动出单）') + '</span></label>'
+        + '<div class="renew-hint">开单成功后，这些人会<b>自动加入访客通</b>（刚开出来的单本来就该能查到）。<br>提交的每一张都是真实访客单，无法撤回。</div>'
         + '<div class="adm-err-msg mb-0" id="renewErr" style="min-height:18px"></div>';
 
     const cancel = document.getElementById('renewCancel');
-    if(cancel) cancel.textContent = '取消（不开）';
+    if(cancel) cancel.textContent = '取消';
     const ok = document.getElementById('renewOk');
     ok.style.display = ''; ok.disabled = false;
-    ok.textContent = ids.length > 1 ? ('开单并开启 ' + ids.length + ' 人') : '开单并开启';
+    ok.textContent = '提交开单';
     ok.onclick = doRenewEnable;
-    const inp = document.getElementById('renewDate');
-    inp.onkeydown = function(e){ if(e.key === 'Enter'){ e.preventDefault(); doRenewEnable(); } };
+
+    const fromI = document.getElementById('planFrom'), toI = document.getElementById('planTo');
+    fromI.onchange = function(){
+        // 开始日期挪到结束之后，把结束一起带过去，少一次报错
+        if(toI.value && toI.value < fromI.value) toI.value = fromI.value;
+        refreshPlan();
+    };
+    toI.onchange = refreshPlan;
+    fromI.onkeydown = function(e){ if(e.key === 'Enter'){ e.preventDefault(); doRenewEnable(); } };
 
     const dlg = document.getElementById('renewDlg');
     bootstrap.Modal.getOrCreateInstance(dlg).show();
-    dlg.addEventListener('shown.bs.modal', function(){ inp.focus(); }, { once: true });
+    dlg.addEventListener('shown.bs.modal', function(){ fromI.focus(); }, { once: true });
+    refreshPlan();
 }
 
-// 开单结果：一单一行，成功的绿、失败的红
-function renderRenewResult(j, date){
+// 实时估算：只算不发。分组规则只有后端一份，界面上的数字必须等于真正会发出去的单数
+function refreshPlan(){
+    const ctx = RENEW_CTX;
+    if(!ctx) return;
+    const box = document.getElementById('planBox');
+    const fromI = document.getElementById('planFrom'), toI = document.getElementById('planTo');
+    if(!box || !fromI || !toI) return;
+    const from = (fromI.value || '').trim(), to = (toI.value || '').trim();
+
+    if(ctx.planTimer) clearTimeout(ctx.planTimer);
+    ctx.plan = null;
+    if(!from || !to){
+        box.className = 'renew-plan bad';
+        box.textContent = '请把开始和结束日期都选上';
+        return;
+    }
+    box.className = 'renew-plan loading';
+    box.textContent = '正在估算会开几张单…';
+    ctx.planTimer = setTimeout(async function(){
+        if(RENEW_CTX !== ctx) return;
+        try{
+            const j = await api('/FactoryEntry/Admin/api/renew/plan', { loc: CUR, idBase64s: ctx.ids, from: from, to: to });
+            if(RENEW_CTX !== ctx) return;
+            ctx.plan = j;
+            box.className = 'renew-plan ok';
+            box.innerHTML = '<b>' + j.groups.length + '</b> 组 × <b>' + j.days + '</b> 天 = <b class="pk">' + j.packets + '</b> 张访客单'
+                + '<div class="renew-plan-sub">' + j.groups.map(function(g){
+                    return esc(g.recName) + ' · ' + g.count + ' 人';
+                }).join('　·　') + '</div>';
+        }catch(e){
+            if(RENEW_CTX !== ctx) return;
+            ctx.plan = null;
+            box.className = 'renew-plan bad';
+            box.textContent = e.message;
+        }
+    }, 200);
+}
+
+// 开单结果：一组一行，写清哪天成了、哪天没成
+function renderRenewResult(j){
     const groups = (j && j.groups) || [];
-    const okN = groups.filter(function(g){ return g.success; }).length;
-    const badN = groups.length - okN;
-    const head = badN === 0
-        ? '<div class="renew-res-head ok">✅ 已开 ' + okN + ' 单（' + esc(date) + '），' + ((j && j.total) || 0) + ' 人已开启自动续期</div>'
-        : (okN === 0
-            ? '<div class="renew-res-head bad">❌ 全部失败，没有开启任何人</div>'
-            : '<div class="renew-res-head warn">⚠️ 成功 ' + okN + ' 单、失败 ' + badN + ' 单</div>');
+    const okGroups = groups.filter(function(g){ return g.success; }).length;
+    const pk = (j && j.packets) || { total: 0, ok: 0, fail: 0 };
+    const span = (j && j.from) ? (j.from === j.to ? j.from : (j.from + ' ~ ' + j.to)) : '';
+    const who = (j && j.enableRenew)
+        ? ('已为 <b>' + (j.renewCount || 0) + '</b> 人开启自动续期')
+        : ('已为 <b>' + (j.vqCount || 0) + '</b> 人打开访客通（未开续期）');
+
+    const head = pk.fail === 0
+        ? '<div class="renew-res-head ok">✅ ' + esc(span) + ' 共 ' + pk.total + ' 张单全部提交成功 · ' + who + '</div>'
+        : (pk.ok === 0
+            ? '<div class="renew-res-head bad">❌ ' + esc(span) + ' 全部失败，没有开成任何一单</div>'
+            : '<div class="renew-res-head warn">⚠️ ' + esc(span) + ' 成功 ' + pk.ok + ' 张、失败 ' + pk.fail + ' 张 · ' + who + '</div>');
 
     const rows = groups.map(function(g){
+        const bad = (g.days || []).filter(function(d){ return !d.success; });
         return '<div class="renew-res ' + (g.success ? 'ok' : 'bad') + '">'
             + '<div class="renew-res-top">' + (g.success ? '✅' : '❌')
             + ' <b>' + esc(g.recName || g.recId) + '</b> · ' + g.count + ' 人'
-            + (g.success ? '<span class="renew-res-tag">已开启</span>' : '<span class="renew-res-tag bad">未开启</span>')
+            + '<span class="renew-res-tag' + (g.success ? '' : ' bad') + '">' + g.okDays + '/' + g.totalDays + ' 天</span>'
             + '</div>'
             + '<div class="renew-res-nm">' + esc((g.names || []).join('、')) + '</div>'
-            + (g.success ? '' : '<div class="renew-res-msg">' + esc(g.msg || '') + '</div>')
+            + (bad.length
+                ? '<div class="renew-res-msg">' + bad.map(function(d){ return esc(d.date) + ' ' + esc(d.msg || '提交失败'); }).join('<br>') + '</div>'
+                : '')
             + '</div>';
     }).join('');
 
-    document.getElementById('renewTitle').textContent = '开单结果';
+    document.getElementById('renewTitle').textContent = '开单结果' + (okGroups ? '' : '（全部失败）');
     document.getElementById('renewBody').innerHTML =
         head + rows
         + '<div class="renew-hint">已提交的单据无法撤回，可到「日志」页查看明细。</div>';
@@ -527,29 +676,48 @@ async function doRenewEnable(){
     if(!ctx || ctx.busy) return;
     const ok  = document.getElementById('renewOk');
     const err = document.getElementById('renewErr');
-    const inp = document.getElementById('renewDate');
-    const date = ((inp && inp.value) || '').trim();
+    const fromI = document.getElementById('planFrom'), toI = document.getElementById('planTo');
+    const from = ((fromI && fromI.value) || '').trim();
+    const to = ((toI && toI.value) || '').trim();
+    const chk = document.getElementById('planRenew');
+    const enableRenew = !!(chk && chk.checked);
 
-    if(!date){ if(err) err.textContent = '必须选一天开单，否则不能开启'; if(inp) inp.focus(); return; }
+    if(!from || !to){ if(err) err.textContent = '必须把起止日期都选好'; return; }
+    if(to < from){ if(err) err.textContent = '结束日期不能早于开始日期'; return; }
+    if(!ctx.plan){ if(err) err.textContent = '还没估算出单数（日期不合法或正在算），稍等一下再点'; return; }
+
+    const span = from === to ? from : (from + ' ~ ' + to);
+    const yes = await askDialog({
+        title: '确认提交',
+        html: '将为「' + esc(span) + '」提交 <b style="color:#dc2626">' + ctx.plan.packets + '</b> 张真实访客单'
+            + '（' + ctx.plan.groups.length + ' 组 × ' + ctx.plan.days + ' 天）。'
+            + (enableRenew
+                ? '<br><br>开成的人会同时加入<b>自动续期</b>名单，之后到期会自动出单。'
+                : '<br><br>开成的人只打开<b>访客通</b>，<b>不会</b>开启自动续期。')
+            + '<br>提交后无法撤回。',
+        ok: '确认提交 ' + ctx.plan.packets + ' 张',
+        danger: true
+    });
+    if(!yes) return;
     if(err) err.textContent = '';
 
-    ctx.busy = true; ok.disabled = true; ok.textContent = '开单中…';
+    ctx.busy = true; ok.disabled = true; ok.textContent = '提交中…';
     try{
         // 这里不能走 api()：全部失败时后端返回 200 + ok:false，明细在 groups 里
         const resp = await fetch('/FactoryEntry/Admin/api/renew/batch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pwd: ADMIN_PWD, loc: CUR, idBase64s: ctx.ids, openDate: date })
+            body: JSON.stringify({ pwd: ADMIN_PWD, loc: CUR, idBase64s: ctx.ids, from: from, to: to, enableRenew: enableRenew })
         });
         const j = await resp.json().catch(function(){ return null; });
         if(!resp.ok) throw new Error((j && j.msg) || ('请求失败 HTTP ' + resp.status));
 
-        ctx.done = true;
-        const opened = (j && j.successCount) || 0;
-        if(ctx.ids.length === 1 && ctx.el){
+        resetPick();
+        if(ctx.mode === 'renew' && ctx.ids.length === 1 && ctx.el){
             // 单人：局部更新，不重绘整页
-            if(opened > 0){
+            if(j.successCount > 0){
                 applyToggle(ctx.ids[0], 'renew', true, ctx.el.closest('tr'));
+                applyToggle(ctx.ids[0], 'query', true, ctx.el.closest('tr'));
                 ctx.el.checked = true;
             } else {
                 ctx.el.checked = false;
@@ -557,15 +725,13 @@ async function doRenewEnable(){
         } else {
             await load(true);          // 多人：静默刷新（无骨架屏、保留滚动位置）
         }
-        clearPick();
-        renderRenewResult(j, date);
-        tip(opened > 0
-            ? ('已开 ' + opened + ' 单 · ' + (j.successCount + j.failCount) + ' 组')
-            : '全部开单失败，没有开启任何人', opened > 0 ? 0 : 1);
+        renderRenewResult(j);
+        tip(j.successCount > 0
+            ? ('开成 ' + ((j.packets && j.packets.ok) || 0) + ' 张单' + (j.enableRenew ? '，续期已开' : ''))
+            : '全部开单失败', j.successCount > 0 ? 0 : 1);
     }catch(e){
-        if(err) err.textContent = e.message || '开单失败，未开启';
-        ok.style.display = ''; ok.disabled = false;
-        ok.textContent = ctx.ids.length > 1 ? ('开单并开启 ' + ctx.ids.length + ' 人') : '开单并开启';
+        if(err) err.textContent = e.message || '开单失败';
+        ok.style.display = ''; ok.disabled = false; ok.textContent = '提交开单';
     }finally{
         if(RENEW_CTX) RENEW_CTX.busy = false;
     }
@@ -573,8 +739,128 @@ async function doRenewEnable(){
 
 // 弹层收起后清掉上下文（开关回弹在打开弹层时就做完了，这里只是收尾）
 document.getElementById('renewDlg').addEventListener('hidden.bs.modal', function(){
+    if(RENEW_CTX && RENEW_CTX.planTimer) clearTimeout(RENEW_CTX.planTimer);
     RENEW_CTX = null;
 });
+
+// ==========================================
+// 访客通体检
+// ------------------------------------------------------------
+// 干什么：拿每个人最近一张有效入厂许可的到期日（和「报备调试」同一个查询接口），
+//         把"已经过期、也没开续期"的人挑出来 —— 这些人现在挂在访客通上，
+//         点开只会看到过期单，属于该关掉的。
+// 不干什么：不发包、不删人、不动续期开关；除了你最后点的「关闭选中」，
+//         全程只读。
+// ==========================================
+async function openAudit(){
+    const dlg = document.getElementById('auditDlg');
+    const title = (DATA && DATA[CUR]) ? DATA[CUR].title : '';
+    document.getElementById('auditTitle').textContent = '访客通体检' + (title ? (' · ' + title) : '');
+    document.getElementById('auditFoot').innerHTML = '';
+    document.getElementById('auditBody').innerHTML =
+        '<div class="audit-loading">'
+        + '<div class="audit-loading-t">正在逐个查询到期时间…</div>'
+        + '<div class="audit-loading-s">只查不改，不会提交任何单据。人数多时要十几秒，别关窗口。</div>'
+        + '<div class="audit-bar"><i></i></div>'
+        + '</div>';
+    bootstrap.Modal.getOrCreateInstance(dlg).show();
+    try{
+        const j = await api('/FactoryEntry/Admin/api/vq/audit', { loc: CUR });
+        renderAudit(j);
+    }catch(e){
+        document.getElementById('auditBody').innerHTML =
+            '<div class="audit-empty bad"><b>体检没跑起来</b><div>' + esc(e.message) + '</div>'
+            + '<button class="btn btn-sm btn-primary mt-2" onclick="openAudit()">重试</button></div>';
+        document.getElementById('auditFoot').innerHTML = '<button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">关闭</button>';
+    }
+}
+
+// 胶囊只放短标签；长解释放到第二行 —— 否则一行字能把姓名挤没
+const AUDIT_SHORT = { orphan: '名单残留', 'no-record': '没有记录', error: '查询失败' };
+const AUDIT_WHY = {
+    orphan: '这个人已从库里删除，但访客通名单里还留着',
+    error: '可能是令牌过期或网络问题，可以重新体检一次'
+};
+function auditPill(r){
+    const map = { orphan: 'bad', 'no-record': 'warn', expired: 'bad', active: 'ok', error: 'gray' };
+    const text = AUDIT_SHORT[r.state] || r.stateText;
+    return '<span class="audit-pill ' + (map[r.state] || 'gray') + '">' + esc(text) + '</span>';
+}
+
+function renderAudit(j){
+    const rows = j.rows || [];
+    const suggest = rows.filter(function(r){ return r.suggest; });
+    const keep = rows.filter(function(r){ return !r.suggest && r.state !== 'error'; }).length;
+
+    const head = '<div class="audit-head">'
+        + '<div class="audit-kpi"><b>' + j.total + '</b><span>访客通名单</span></div>'
+        + '<div class="audit-kpi bad"><b>' + j.suggestCount + '</b><span>可以关掉</span></div>'
+        + '<div class="audit-kpi"><b>' + keep + '</b><span>还得留着</span></div>'
+        + '</div>'
+        + '<div class="audit-note">到期时间来自宜搭访客查询（与「报备调试」同一条接口）· 体检于 ' + esc(j.checkedAt)
+        + (j.failed ? ('　·　<b style="color:#b91c1c">' + j.failed + ' 人查询失败</b>') : '') + '</div>';
+
+    const body = rows.length
+        ? '<div class="audit-list">' + rows.map(function(r){
+            return '<label class="audit-row' + (r.suggest ? ' is-suggest' : '') + '">'
+                + '<input type="checkbox" class="audit-pick" data-id="' + esc(r.idBase64) + '"' + (r.suggest ? ' checked' : '') + '>'
+                + '<span class="audit-nm">' + esc(r.name) + '</span>'
+                + auditPill(r)
+                + '<span class="audit-meta">到期 <b class="mono">' + esc(r.lastDate || '—') + '</b>'
+                + '　续期 ' + (r.renewEnabled ? '<b class="on">已开</b>' : '<b class="off">未开</b>')
+                + (AUDIT_WHY[r.state] ? '　·　' + esc(AUDIT_WHY[r.state]) : '')
+                + '</span></label>';
+        }).join('') + '</div>'
+        + (j.suggestCount ? '' : '<div class="audit-empty ok"><b>这一批都还有效</b><div>暂时不用关谁，等有人的单过期了再来体检。</div></div>')
+        : '<div class="audit-empty ok"><b>访客通名单是空的</b><div>没有人在查，也就没什么可以关。</div></div>';
+
+    document.getElementById('auditBody').innerHTML = head + body;
+
+    if(!rows.length){
+        document.getElementById('auditFoot').innerHTML =
+            '<button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">关闭</button>';
+        return;
+    }
+
+    document.getElementById('auditFoot').innerHTML =
+        '<span class="audit-foot-tip" id="auditPickN">已勾 ' + suggest.length + ' 人</span>'
+        + '<button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">关闭</button>'
+        + '<button type="button" class="btn btn-danger btn-sm" id="auditOffBtn" onclick="auditClosePicked()"'
+        + (suggest.length ? '' : ' disabled') + '>关闭选中的访客通</button>';
+
+    // 勾选计数（用属性赋值，重复渲染不会叠加监听）
+    document.getElementById('auditBody').onchange = function(e){
+        if(!e.target.classList || !e.target.classList.contains('audit-pick')) return;
+        const n = document.querySelectorAll('#auditBody .audit-pick:checked').length;
+        const t = document.getElementById('auditPickN');
+        if(t) t.textContent = '已勾 ' + n + ' 人';
+        const b = document.getElementById('auditOffBtn');
+        if(b) b.disabled = n === 0;
+    };
+}
+
+async function auditClosePicked(){
+    const ids = [...document.querySelectorAll('#auditBody .audit-pick:checked')].map(function(c){ return c.dataset.id; });
+    if(!ids.length) return tip('还没有勾人要关', 1);
+
+    const yes = await askDialog({
+        title: '关闭访客通',
+        html: '要把这 <b style="color:#dc2626">' + ids.length + '</b> 个人从访客通名单里拿掉吗？'
+            + '<br><br>只动访客通名单：<b>不发包、不关自动续期、不删人</b>。以后随时可以再开。',
+        ok: '确认关闭 ' + ids.length + ' 人',
+        danger: true
+    });
+    if(!yes) return;
+
+    try{
+        const j = await api('/FactoryEntry/Admin/api/vq/batch-off', { loc: CUR, idBase64s: ids });
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('auditDlg')).hide();
+        await load(true);
+        tip('已关闭 ' + j.count + ' 人的访客通');
+    }catch(e){
+        tip(e.message, 1);
+    }
+}
 
 function editRule(recId){
     const d=DATA[CUR], r=d.receptionists.find(x=>x.id===recId); if(!r) return;

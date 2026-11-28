@@ -345,6 +345,39 @@ const setPersonVq = async (loc, idBase64, on) => {
     await bumpStamp(loc);
 };
 
+// 🌟 批量把人加进某个名单：一次 sadd（原子），只追加、不重写整个集合。
+//    开单后要给一批人同时开访客通，逐人 setPersonVq 是 N×(读序+sadd+写序+stamp)
+//    ≈ 每人 4 次往返，60 人能把 Vercel 的超时预算吃掉一半。
+const addIdsToSet = async (setKey, orderKey, ids) => {
+    const uniq = [...new Set((Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x))];
+    if (!uniq.length) return [];
+    await redis.sadd(setKey, ...uniq);
+    const order = await readOrder(orderKey);
+    const add = uniq.filter(x => !order.includes(x));
+    if (add.length) await redis.set(orderKey, JSON.stringify(order.concat(add)));
+    return uniq;
+};
+const removePeopleFromVq = async (loc, ids) => {
+    const uniq = [...new Set((Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x))];
+    if (!uniq.length) return 0;
+    await redis.srem(K.vq(loc), ...uniq);
+    const order = await readOrder(K.vqOrder(loc));
+    const next = order.filter(x => !uniq.includes(x));
+    if (next.length !== order.length) await redis.set(K.vqOrder(loc), JSON.stringify(next));
+    await bumpStamp(loc);
+    return uniq.length;
+};
+const addPeopleToVq = async (loc, ids) => {
+    const done = await addIdsToSet(K.vq(loc), K.vqOrder(loc), ids);
+    if (done.length) await bumpStamp(loc);
+    return done;
+};
+const addPeopleToRenew = async (loc, ids) => {
+    const done = await addIdsToSet(K.renew(loc), K.queryOrder(loc), ids);
+    if (done.length) await bumpStamp(loc);
+    return done;
+};
+
 // 迁移/批量设置：整体写入某厂区访客通名单（保序）
 const saveVqList = async (loc, ids) => {
     const arr = (Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x);
@@ -563,7 +596,7 @@ module.exports = {
     savePerson,
     loadEnabled, loadDisabled, setPersonEnabled, savePersonOrder, removePerson, findReceptionist, getPerson,
     loadQueryList, saveQueryList,
-    loadVqList, setPersonVq, saveVqList,
+    loadVqList, setPersonVq, saveVqList, addPeopleToVq, addPeopleToRenew, removePeopleFromVq,
     loadRenewList, loadRenewOrdered, setPersonRenew, saveRenewList,
     baseVisitorNos,
     getMeta, setMeta

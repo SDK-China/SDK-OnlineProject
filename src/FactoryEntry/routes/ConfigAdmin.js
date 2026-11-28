@@ -11,6 +11,9 @@ const router = express.Router();
 const { LOC_CONFIGS } = require('../config/FactoryEntryReport');
 const configStore = require('../service/ConfigStore');
 const feSvc = require('../service/FactoryEntryReport');
+// 日期区间的解析/校验（开单三个入口共用一份，见 service/OpenRange）
+const { todayStartTs, dateToStartTs, tsToDate, buildDateRange, RANGE_MAX_PACKETS } = require('../service/OpenRange');
+const { decode, getBeijingDayId, delay } = require('../../../lib/utils');
 
 const redis = new Redis({
     url: process.env.NewYzk_KV_REST_API_URL,
@@ -27,39 +30,7 @@ const requirePwd = (req, res, next) => {
     next();
 };
 
-// 北京时间今天零点
-const todayStartTs = () => {
-    const d = new Date(Date.now() + 28800000);
-    d.setUTCHours(0, 0, 0, 0);
-    return d.getTime() - 28800000;
-};
-
-// 'YYYY-MM-DD'（北京时间）→ 当天零点时间戳。非法日期（2026-02-30 这种）返回 NaN
-const dateToStartTs = (dateStr) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''))) return NaN;
-    const ts = Date.parse(dateStr + 'T00:00:00+08:00');
-    if (!Number.isFinite(ts)) return NaN;
-    // 回读比对：Date.parse 会把 2026-02-30 悄悄挪成 3 月 2 日，必须拦住
-    if (new Date(ts + 28800000).toISOString().slice(0, 10) !== dateStr) return NaN;
-    return ts;
-};
-const tsToDate = (ts) => new Date(ts + 28800000).toISOString().slice(0, 10);
-// 开单日期允许范围：今天 ~ 今天+30 天
-const OPEN_MAX_DAYS = 30;
-
-// 统一的开单日期校验：返回 null 表示通过，否则返回 { status, msg }
-const checkOpenDate = (raw) => {
-    const openDate = String(raw || '').trim();
-    if (!openDate) return { status: 400, msg: '开启自动续期必须先选一天开单，请选择日期' };
-    const ts = dateToStartTs(openDate);
-    if (!Number.isFinite(ts)) return { status: 400, msg: '日期不合法：' + openDate };
-    const todayTs = todayStartTs();
-    if (ts < todayTs) return { status: 400, msg: '只能选今天或之后的日期（今天 ' + tsToDate(todayTs) + '）' };
-    if (ts > todayTs + OPEN_MAX_DAYS * 86400000) {
-        return { status: 400, msg: '日期最多选到今天之后 ' + OPEN_MAX_DAYS + ' 天（最晚 ' + tsToDate(todayTs + OPEN_MAX_DAYS * 86400000) + '）' };
-    }
-    return null;
-};
+// 日期解析 / 区间展开 / 越界校验 → service/OpenRange（三个开单入口共用）
 
 // 取某人用于生成单的接待人配置
 const resolveConf = (loc, idBase64) => {
@@ -215,17 +186,14 @@ router.get('/api/overview', async (req, res) => {
 });
 
 // ==========================================
-// 开启自动续期 = 必须先开单
-// 分组规则与自动续期完全一致：[目标日期 + 接待人] 一个包
+// 开单：按接待人分组，逐天提交
+// ------------------------------------------------------------
+// 分组口径与自动续期 calculatePlan 完全一致：[一个接待人] 一组
 //   → 同一接待人的几个人拼在同一张单里；不同接待人分开开单
+// 日期是一段区间：选了 9/1~9/7 就是每天一张，代表这 7 天都有人进厂
 // ==========================================
-const openOrdersFor = async (loc, ids, openDate) => {
+const groupByReceptionist = (loc, ids) => {
     const cfg = LOC_CONFIGS[loc];
-    const ts = dateToStartTs(openDate);
-
-    await hydrateNow(false);   // 确保接待人绑定是最新的
-
-    // 1) 按接待人分组
     const groups = new Map();
     for (const idBase64 of ids) {
         const conf = resolveConf(loc, idBase64);
@@ -241,43 +209,93 @@ const openOrdersFor = async (loc, ids, openDate) => {
         }
         groups.get(recId).ids.push(idBase64);
     }
+    return [...groups.values()];
+};
 
-    const nameOf = (idBase64) => {
-        const f = (cfg.personDb[idBase64] || []).find(x => x.label === '姓名');
-        return f && f.fieldData ? String(f.fieldData.value) : idBase64;
-    };
+const nameOfPerson = (loc, idBase64) => {
+    const f = ((LOC_CONFIGS[loc] || {}).personDb || {})[idBase64] || [];
+    const nf = f.find(x => x.label === '姓名');
+    return nf && nf.fieldData ? String(nf.fieldData.value) : idBase64;
+};
 
-    // 2) 逐组发包（顺序提交，别同时打宜搭）
+// 真正开单。dates = ['YYYY-MM-DD', ...]
+//   opts.enableRenew === true → 开成的人同时写进「自动续期」名单
+//   ⛔ 无论勾不勾续期，开成的人都默认进「访客通」名单：
+//      刚开出来的单本来就该能在访客通上查到，这是同一个动作的两面。
+const openOrdersFor = async (loc, ids, dates, opts = {}) => {
+    const cfg = LOC_CONFIGS[loc];
+    const enableRenew = opts.enableRenew === true;
+
+    // ⛔ 这里必须 force：分组依据是"这个人由谁接"，报文的接待人字段也来自它。
+    //    用 15 秒的缓存，可能拿别的实例刚改过的旧绑定，把单开成别人的单。
+    await hydrateNow(true);
+
+    const groups = groupByReceptionist(loc, ids);
     const results = [];
-    for (const g of groups.values()) {
-        const names = g.ids.map(nameOf);
-        const one = { recId: g.recId, recName: g.recName, count: g.ids.length, names, success: false, msg: '' };
-        try {
-            const { fullPostBody } = cfg.buildPayload(g.ids, ts, cfg, g.conf);
-            const r = await feSvc.submitApplication({
-                targetDate: openDate,
-                people: names.join('、'),
-                encodedBody: fullPostBody
-            }, cfg);
-            one.success = !!(r && r.success !== false);
-            one.msg = (r && r.msg) || (one.success ? '已提交' : '提交被拒绝');
-        } catch (e) {
-            one.success = false;
-            one.msg = e.message;
+    let packetOk = 0, packetFail = 0;
+
+    for (const g of groups) {
+        const names = g.ids.map(id => nameOfPerson(loc, id));
+        const one = {
+            recId: g.recId, recName: g.recName, count: g.ids.length, names,
+            // ⚠️ 必须把 ids 带上：后面"哪些人开成了"就是靠这个数组算的。
+            //    曾经漏掉它 → flatMap 拿到 undefined → 名单一条都没写，
+            //    界面上却显示"开单成功"，属于最坏的那种假成功。
+            ids: g.ids.slice(),
+            days: [], okDays: 0, totalDays: dates.length, success: false, msg: ''
+        };
+        for (const date of dates) {
+            const ts = dateToStartTs(date);
+            try {
+                const { fullPostBody } = cfg.buildPayload(g.ids, ts, cfg, g.conf);
+                const r = await feSvc.submitApplication({
+                    targetDate: date,
+                    people: names.join('、'),
+                    encodedBody: fullPostBody
+                }, cfg);
+                const ok = !!(r && r.success !== false);
+                one.days.push({ date, success: ok, msg: ok ? '' : ((r && r.msg) || '提交被拒绝') });
+                if (ok) { one.okDays++; packetOk++; } else { packetFail++; }
+            } catch (e) {
+                one.days.push({ date, success: false, msg: e.message });
+                packetFail++;
+            }
         }
-        // 这一单开成了，这组人才算开启续期
-        if (one.success) {
-            for (const idBase64 of g.ids) await configStore.setPersonRenew(loc, idBase64, true);
+        one.success = one.okDays > 0;
+        if (!one.success) {
+            one.msg = (one.days.find(d => !d.success) || {}).msg || '提交失败';
+        } else if (one.okDays < one.totalDays) {
+            one.msg = one.days.filter(d => !d.success).map(d => d.date).join('、') + ' 没开成';
         }
-        console.log("   [配置管理] 开单 " + loc + " / 接待人 " + g.recName + " / " + names.join('、')
-            + " → " + openDate + " : " + (one.success ? '成功' : '失败 ' + one.msg));
         results.push(one);
+        console.log("   [配置管理] 开单 " + loc + " / " + g.recName + " / " + names.join('、')
+            + " → " + dates[0] + (dates.length > 1 ? ('~' + dates[dates.length - 1]) : '')
+            + " 成功 " + one.okDays + "/" + one.totalDays + " 天");
+    }
+
+    // 开成的人：默认开访客通；勾了续期才写续期名单
+    const openedIds = [...new Set(results.filter(g => g.success).flatMap(g => g.ids))];
+    let vqCount = 0, renewCount = 0;
+    if (openedIds.length) {
+        try { vqCount = (await configStore.addPeopleToVq(loc, openedIds)).length; }
+        catch (e) { console.warn("   [配置管理] 写访客通名单失败：" + e.message); }
+        if (enableRenew) {
+            try { renewCount = (await configStore.addPeopleToRenew(loc, openedIds)).length; }
+            catch (e) { console.warn("   [配置管理] 写续期名单失败：" + e.message); }
+        }
     }
 
     await hydrateNow(true);
     const successCount = results.filter(r => r.success).length;
-    const failCount = results.length - successCount;
-    return { groups: results, successCount, failCount };
+    return {
+        groups: results,
+        successCount,
+        failCount: results.length - successCount,
+        packets: { total: packetOk + packetFail, ok: packetOk, fail: packetFail },
+        vqCount,
+        renewCount,
+        renewEnabled: enableRenew
+    };
 };
 
 // ---------- 开关 ----------
@@ -297,15 +315,21 @@ router.post('/api/toggle', express.json(), requirePwd, async (req, res) => {
         if (kind !== 'query' && kind !== 'renew') return res.status(400).json({ ok: false, msg: 'kind 只能是 query 或 renew' });
 
         // ===== 开启自动续期：必须先开一单，开不成就不让开 =====
+        // 单选一天；开成后：这个人同时进访客通 + 自动续期名单
         if (kind === 'renew' && enabled) {
-            const bad = checkOpenDate(req.body && req.body.openDate);
-            if (bad) return res.status(bad.status).json({ ok: false, code: 'BAD_OPEN_DATE', msg: bad.msg });
+            let dates;
+            try { dates = buildDateRange(req.body && req.body.openDate, req.body && req.body.openDate); }
+            catch (e) { return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message }); }
 
-            const out = await openOrdersFor(loc, [idBase64], String(req.body.openDate).trim());
+            const out = await openOrdersFor(loc, [idBase64], dates, { enableRenew: true });
             if (!out.successCount) {
                 return res.json({ ok: false, code: 'OPEN_FAILED', msg: '开单失败，未开启自动续期：' + (out.groups[0] && out.groups[0].msg) });
             }
-            return res.json({ ok: true, loc, idBase64, kind, enabled: true, openDate: String(req.body.openDate).trim(), groups: out.groups });
+            return res.json({
+                ok: true, loc, idBase64, kind, enabled: true,
+                openDate: dates[0], groups: out.groups,
+                packets: out.packets, vqCount: out.vqCount, renewCount: out.renewCount
+            });
         }
 
         // ===== 其余情况：只改名单，不发任何包 =====
@@ -322,35 +346,110 @@ router.post('/api/toggle', express.json(), requirePwd, async (req, res) => {
     }
 });
 
-// ---------- 批量：几个人一起开单并开启续期 ----------
-// 入参：{ pwd, loc, idBase64s: [...], openDate }
-router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => {
+// ---------- 预估：这次开单会生成几张单（只算不发，弹层里实时显示） ----------
+// 前端不做分组推算 —— 分组规则只有后端一份，界面上的数字必须等于真正会发出去的单数
+router.post('/api/renew/plan', express.json(), requirePwd, async (req, res) => {
     try {
         const loc = String((req.body && req.body.loc) || '');
         const raw = Array.isArray(req.body && req.body.idBase64s) ? req.body.idBase64s : [];
         const ids = [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
 
         if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
-        if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开启的人' });
+        if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开单的人' });
+        if (ids.length > 60) return res.status(400).json({ ok: false, msg: '一次最多 60 人' });
+        const missing = ids.filter(id => !LOC_CONFIGS[loc].personDb[id]);
+        if (missing.length) return res.status(400).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
+
+        let dates;
+        try {
+            dates = buildDateRange(
+                (req.body && (req.body.from || req.body.openDate)),
+                (req.body && req.body.to) || (req.body && (req.body.from || req.body.openDate))
+            );
+        } catch (e) { return res.status(400).json({ ok: false, msg: e.message }); }
+
+        await hydrateNow(false);
+        const groups = groupByReceptionist(loc, ids);
+        const packets = groups.length * dates.length;
+        if (packets > RANGE_MAX_PACKETS) {
+            return res.status(400).json({
+                ok: false,
+                code: 'TOO_MANY_PACKETS',
+                msg: '这次要开 ' + packets + ' 张单（' + groups.length + ' 组 × ' + dates.length + ' 天），超过一次最多 ' + RANGE_MAX_PACKETS + ' 张，请缩小日期范围或分几次'
+            });
+        }
+
+        res.json({
+            ok: true, loc,
+            from: dates[0], to: dates[dates.length - 1], days: dates.length,
+            people: ids.length,
+            groups: groups.map(g => ({ recId: g.recId, recName: g.recName, count: g.ids.length, names: g.ids.map(id => nameOfPerson(loc, id)) })),
+            packets
+        });
+    } catch (e) {
+        console.error("   [配置管理] 预估失败：" + e.message);
+        res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+// ---------- 批量：选一段日期开单，可选同时开启自动续期 ----------
+// 入参：{ pwd, loc, idBase64s: [...], from, to, enableRenew }
+//   兼容老入参 openDate（= 只开那一天）
+// 规则：
+//   · 开成的人一律进「访客通」名单
+//   · enableRenew=true 时，开成的人才进「自动续期」名单
+router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => {
+    try {
+        const body = req.body || {};
+        const loc = String(body.loc || '');
+        const raw = Array.isArray(body.idBase64s) ? body.idBase64s : [];
+        const ids = [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
+
+        if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
+        if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开单的人' });
         if (ids.length > 60) return res.status(400).json({ ok: false, msg: '一次最多 60 人' });
         const missing = ids.filter(id => !LOC_CONFIGS[loc].personDb[id]);
         if (missing.length) return res.status(404).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
 
-        const bad = checkOpenDate(req.body && req.body.openDate);
-        if (bad) return res.status(bad.status).json({ ok: false, code: 'BAD_OPEN_DATE', msg: bad.msg });
-        const openDate = String(req.body.openDate).trim();
+        let dates;
+        try {
+            dates = buildDateRange(body.from || body.openDate, body.to || body.from || body.openDate);
+        } catch (e) {
+            return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message });
+        }
 
-        const out = await openOrdersFor(loc, ids, openDate);
+        await hydrateNow(false);
+        const groupCount = groupByReceptionist(loc, ids).length;
+        const packets = groupCount * dates.length;
+        if (packets > RANGE_MAX_PACKETS) {
+            return res.status(400).json({
+                ok: false,
+                code: 'TOO_MANY_PACKETS',
+                msg: '这次要开 ' + packets + ' 张单（' + groupCount + ' 组 × ' + dates.length + ' 天），超过一次最多 ' + RANGE_MAX_PACKETS + ' 张，请缩小日期范围或分几次'
+            });
+        }
+
+        const enableRenew = body.enableRenew === true;
+        const out = await openOrdersFor(loc, ids, dates, { enableRenew });
         const allFail = out.successCount === 0;
+
         res.json({
             ok: !allFail,
             loc,
-            openDate,
+            from: dates[0],
+            to: dates[dates.length - 1],
+            days: dates.length,
+            enableRenew,
             total: ids.length,
             successCount: out.successCount,
             failCount: out.failCount,
+            packets: out.packets,
+            vqCount: out.vqCount,
+            renewCount: out.renewCount,
             groups: out.groups,
-            msg: allFail ? '全部开单失败，没有开启任何人' : (out.failCount ? '部分成功' : '全部成功')
+            msg: allFail
+                ? '全部开单失败，没有开启任何人'
+                : (out.failCount ? '部分成功' : '全部成功')
         });
     } catch (e) {
         console.error("   [配置管理] 批量开单失败：" + e.message);
@@ -682,6 +781,143 @@ router.post('/api/receptionist', express.json(), requirePwd, async (req, res) =>
         res.json({ ok: true, loc, id, data: clean });
     } catch (e) {
         console.error("   [配置管理] 更新接待人失败：" + e.message);
+        res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+// ==========================================
+// 访客通体检：查每个人「到期时间」，找出谁的访客通已经不用开了
+// ------------------------------------------------------------
+// 用的是「报备调试」同一条查询接口（只读）：
+//   不生成单据、不调用提交接口、不改任何名单、不改任何开关。
+// 判定口径（就这么三条，别再加玄学）：
+//   1) 有效记录 = flowStatus ≠ 3（已拒绝的不算有效期）
+//   2) 到期日 = 所有有效记录里最大的 dateEnd / rangeEnd
+//   3) 已过期 且 没开自动续期  → 现在去访客通上什么都看不到，建议关掉
+//      从没有过任何记录，也没开自动续期 → 同理
+// ==========================================
+const AUDIT_CONCURRENCY = 6;    // 同时打几个查询；太大宜搭会掐
+const AUDIT_MAX_PEOPLE = 80;
+
+router.post('/api/vq/audit', express.json(), requirePwd, async (req, res) => {
+    try {
+        const loc = String((req.body && req.body.loc) || '');
+        const cfg = LOC_CONFIGS[loc];
+        if (!cfg) return res.status(400).json({ ok: false, msg: '厂区不存在' });
+        if (!cfg.query || !cfg.query.queryUrl) return res.status(400).json({ ok: false, msg: '这个厂区没有配置查询接口' });
+
+        await hydrateNow(false);
+        const vqIds = await configStore.loadVqList(loc);
+        const renewSet = await configStore.loadRenewList(loc);
+
+        // 名单里的人可能已经被删了（删人时摘了名单，但历史数据未必干净）——单独标出来
+        const orphanIds = vqIds.filter(id => !cfg.personDb[id]);
+        const ids = vqIds.filter(id => !!cfg.personDb[id]);
+        if (ids.length > AUDIT_MAX_PEOPLE) {
+            return res.status(400).json({ ok: false, msg: '访客通名单里有 ' + ids.length + ' 人，超过一次体检上限 ' + AUDIT_MAX_PEOPLE + ' 人' });
+        }
+
+        const todayId = getBeijingDayId(Date.now());
+        const rows = [];
+        let failed = 0;
+
+        for (let i = 0; i < ids.length; i += AUDIT_CONCURRENCY) {
+            const batch = ids.slice(i, i + AUDIT_CONCURRENCY);
+            const got = await Promise.all(batch.map(async (idBase64) => {
+                const rawId = decode(idBase64);
+                const r = await feSvc.checkSingleStatus(rawId, cfg.query);
+                return { idBase64, r };
+            }));
+
+            for (const g of got) {
+                const base = {
+                    idBase64: g.idBase64,
+                    name: nameOfPerson(loc, g.idBase64),
+                    renewEnabled: renewSet.has(g.idBase64)
+                };
+                if (!g.r || !g.r.success) {
+                    failed++;
+                    rows.push(Object.assign(base, {
+                        state: 'error', stateText: '查询失败（可能是令牌过期或网络问题）',
+                        lastDate: '', daysLeft: null, suggest: false
+                    }));
+                    continue;
+                }
+                let maxEnd = 0;
+                for (const x of (g.r.records || [])) {
+                    if (String(x.flowStatus) === '3') continue;
+                    const end = parseInt(x.dateEnd || x.rangeEnd);
+                    if (Number.isFinite(end) && end > maxEnd) maxEnd = end;
+                }
+                if (!maxEnd) {
+                    rows.push(Object.assign(base, {
+                        state: 'no-record', stateText: '从来没有过入厂记录',
+                        lastDate: '无记录', daysLeft: null,
+                        suggest: !base.renewEnabled
+                    }));
+                    continue;
+                }
+                const daysLeft = getBeijingDayId(maxEnd) - todayId;
+                rows.push(Object.assign(base, {
+                    state: daysLeft < 0 ? 'expired' : 'active',
+                    stateText: daysLeft < 0 ? ('已过期 ' + Math.abs(daysLeft) + ' 天') : ('还剩 ' + daysLeft + ' 天'),
+                    lastDate: tsToDate(maxEnd),
+                    daysLeft,
+                    suggest: daysLeft < 0 && !base.renewEnabled
+                }));
+            }
+            if (i + AUDIT_CONCURRENCY < ids.length) await delay(120);
+        }
+
+        // 名单里有、库里已经没有的人：直接建议清掉
+        for (const idBase64 of orphanIds) {
+            rows.push({
+                idBase64, name: '(已删除的人)', renewEnabled: false,
+                state: 'orphan', stateText: '这个人已经从库里删了，但访客通名单里还留着',
+                lastDate: '', daysLeft: null, suggest: true
+            });
+        }
+
+        const rank = { orphan: 0, 'no-record': 1, expired: 2, active: 3, error: 4 };
+        rows.sort((a, b) =>
+            (Number(b.suggest) - Number(a.suggest))
+            || ((rank[a.state] === undefined ? 9 : rank[a.state]) - (rank[b.state] === undefined ? 9 : rank[b.state]))
+            || String(a.name).localeCompare(String(b.name), 'zh')
+        );
+
+        res.json({
+            ok: true,
+            loc,
+            locTitle: cfg.title || loc,
+            checkedAt: new Date(Date.now() + 28800000).toISOString().slice(0, 19).replace('T', ' '),
+            total: rows.length,
+            failed,
+            suggestCount: rows.filter(r => r.suggest).length,
+            rows
+        });
+    } catch (e) {
+        console.error("   [配置管理] 访客通体检失败：" + e.message);
+        res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+// ---------- 体检结果 → 一键关闭这些人的访客通 ----------
+// 只改名单，不发包。名单顺序表一并清理，免得留下空洞
+router.post('/api/vq/batch-off', express.json(), requirePwd, async (req, res) => {
+    try {
+        const loc = String((req.body && req.body.loc) || '');
+        const raw = Array.isArray(req.body && req.body.idBase64s) ? req.body.idBase64s : [];
+        const ids = [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
+        if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
+        if (!ids.length) return res.status(400).json({ ok: false, msg: '没有选中任何人' });
+        if (ids.length > 100) return res.status(400).json({ ok: false, msg: '一次最多 100 人' });
+
+        const count = await configStore.removePeopleFromVq(loc, ids);
+        await hydrateNow(true);
+        console.log("   [配置管理] 访客通体检关闭 " + loc + " 共 " + count + " 人");
+        res.json({ ok: true, loc, count, ids });
+    } catch (e) {
+        console.error("   [配置管理] 批量关闭访客通失败：" + e.message);
         res.status(500).json({ ok: false, msg: e.message });
     }
 });

@@ -12,13 +12,8 @@ const feSvc = require('../service/FactoryEntryReport');
 
 const ADMIN_PWD = '123123';
 
-// 北京时间今天零点时间戳
-const todayStartTs = () => {
-    const now = Date.now();
-    const d = new Date(now + 28800000);
-    d.setUTCHours(0, 0, 0, 0);
-    return d.getTime() - 28800000;
-};
+// 开单日期区间的解析与校验：与配置管理共用 service/OpenRange
+const { todayStartTs, dateToStartTs, tsToDate, buildDateRange } = require('../service/OpenRange');
 
 // 从配置里取某人的接待人（用于生成单）
 const resolveConf = (loc, idBase64) => {
@@ -329,10 +324,14 @@ router.post('/check', express.json(), async (req, res) => {
         const issues = [];
 
         // ⚡ 直读单条，不做全量水合（之前要 5 秒）
-        const [person, recFound] = await Promise.all([
+        const [person, recFound, vqList, renewSet] = await Promise.all([
             key ? configStore.getPerson(loc, key) : Promise.resolve(null),
-            recId ? configStore.findReceptionist(recId) : Promise.resolve(null)
+            recId ? configStore.findReceptionist(recId) : Promise.resolve(null),
+            key ? configStore.loadVqList(loc) : Promise.resolve([]),
+            key ? configStore.loadRenewList(loc) : Promise.resolve(new Set())
         ]);
+        const renewNow = key ? renewSet.has(key) : false;
+        const vqNow = key ? (Array.isArray(vqList) && vqList.includes(key)) : false;
 
         let personExists = false, personName = '';
         if (person) {
@@ -369,11 +368,19 @@ router.post('/check', express.json(), async (req, res) => {
             }
         }
 
+        if (personExists) {
+            issues.push('当前状态：自动续期 ' + (renewNow ? '已开启' : '未开启') + ' · 访客通 ' + (vqNow ? '已开启' : '未开启'));
+        }
+
         res.json({
             ok: true,
             loc,
             personExists: personExists,
             personName: personName,
+            // 覆盖保存时，界面用这两个值把「参与自动续期」预填成他现在的真实状态，
+            // 避免"默认不勾"顺手把老员工的续期关掉
+            renewEnabled: renewNow,
+            vqEnabled: vqNow,
             recExists: recExists,
             recSource: recSource,
             recInfo: recInfo,
@@ -459,9 +466,24 @@ router.post('/save', express.json(), async (req, res) => {
 
         const payload = body.payload || {};
         const recIdRaw = String(body.receptionistId || '').trim();
-        const enable = body.enable !== false;
-        // ⛔ 默认不开今天的单：只有显式传 openToday === true 才开
-        const openToday = body.openToday === true;
+        // ⛔ 「参与自动续期」默认不开：只有显式 enable === true 才写续期名单。
+        //    以前写成 body.enable !== false，等于"不传就是开"，界面一勾开单就把人塞进续期，
+        //    第二天夜里就开始自动出单 —— 这正是要杜绝的隐式开启。
+        const enable = body.enable === true;
+
+        // 开单区间：新前端传 openRange:{from,to}（逐天各一张单）
+        //          老前端传 openToday:true 当作「只开今天」
+        let openDates = [];
+        if (body.openRange) {
+            // 传了区间却没给开始日期：明确报错，别静默当成"不开单"
+            if (!body.openRange.from) {
+                return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: '开单区间缺少开始日期' });
+            }
+            try { openDates = buildDateRange(body.openRange.from, body.openRange.to || body.openRange.from); }
+            catch (e) { return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message }); }
+        } else if (body.openToday === true) {
+            openDates = [tsToDate(todayStartTs())];
+        }
 
         if (!recIdRaw) return res.status(400).json({ ok: false, msg: '请指定接待人工号（每个人必须有接待人）' });
 
@@ -527,39 +549,66 @@ router.post('/save', express.json(), async (req, res) => {
             keepNormal: false
         });
 
-        // 5) 参与续期开关
-        const baseList = configStore.baseVisitorNos.get(loc) || [];
-        await configStore.setPersonEnabled(loc, key, enable, baseList.includes(key));
+        // 5) 两个名单
+        //    ⛔ 只勾「同时生成入厂申请」绝不会顺带开自动续期：
+        //       续期只认 enable=true；开单只负责把失败风险降到最低 + 开访客通
+        await configStore.setPersonRenew(loc, key, enable);
+        if (enable) await configStore.addPeopleToVq(loc, [key]);
 
         await configStore.hydrate(LOC_CONFIGS, { force: true });
 
-        // 6) 开启则立刻生成"今天"的申请，避免自动续期把他当成无记录
-        let todayResult = { submitted: false, reason: '未勾选' };
-        if (enable && openToday) {
-            try {
-                const cfg = LOC_CONFIGS[loc];
-                const ts = todayStartTs();
-                const conf = resolveConf(loc, key);
-                const { fullPostBody } = cfg.buildPayload([key], ts, cfg, conf);
-                const dateStr = new Date(ts + 28800000).toISOString().slice(0, 10);
-                // submitApplication 需要 { targetDate, people, encodedBody } + 厂区配置（取该厂区 cookie）
-                const r = await feSvc.submitApplication({
-                    targetDate: dateStr,
-                    people: built.name,
-                    encodedBody: fullPostBody
-                }, cfg);
-                todayResult = {
-                    submitted: true,
-                    date: dateStr,
-                    success: !!(r && r.success !== false),
-                    msg: (r && r.msg) || '已提交',
-                    names: built.name
-                };
-                console.log("   [生成器] 今日开单 " + loc + " / " + built.name + " → " + (todayResult.success ? '成功' : '失败: ' + todayResult.msg));
-            } catch (e) {
-                todayResult = { submitted: true, success: false, msg: e.message };
-                console.error("   [生成器] 今日开单失败：" + e.message);
+        // 6) 开单：区间内每天各一张（只开一天就是一张）
+        //    开成的人自动进访客通名单 —— 刚开出来的单本来就该能在访客通查到
+        const openResult = {
+            submitted: false, from: '', to: '', days: 0,
+            dates: [], okDays: 0, totalDays: 0, reason: '未勾选'
+        };
+        if (openDates.length) {
+            const cfg = LOC_CONFIGS[loc];
+            const conf = resolveConf(loc, key);
+            openResult.submitted = true;
+            openResult.reason = '';
+            openResult.from = openDates[0];
+            openResult.to = openDates[openDates.length - 1];
+            openResult.days = openDates.length;
+            openResult.totalDays = openDates.length;
+
+            for (const date of openDates) {
+                let one = { date, success: false, msg: '' };
+                try {
+                    const { fullPostBody } = cfg.buildPayload([key], dateToStartTs(date), cfg, conf);
+                    const r = await feSvc.submitApplication({
+                        targetDate: date,
+                        people: built.name,
+                        encodedBody: fullPostBody
+                    }, cfg);
+                    one.success = !!(r && r.success !== false);
+                    one.msg = one.success ? '' : ((r && r.msg) || '提交被拒绝');
+                } catch (e) {
+                    one.msg = e.message;
+                }
+                if (one.success) openResult.okDays++;
+                openResult.dates.push(one);
+                console.log("   [生成器] 开单 " + loc + " / " + built.name + " → " + date
+                    + " : " + (one.success ? '成功' : '失败 ' + one.msg));
             }
+
+            if (openResult.okDays > 0) {
+                await configStore.addPeopleToVq(loc, [key]);
+                await configStore.hydrate(LOC_CONFIGS, { force: true });
+            }
+        }
+
+        let todayAlias = { submitted: false, reason: openResult.reason };
+        if (openResult.submitted) {
+            todayAlias = {
+                submitted: true,
+                date: openResult.from,
+                success: openResult.okDays > 0,
+                msg: openResult.okDays === openResult.totalDays
+                    ? '已提交'
+                    : (openResult.dates.find(d => !d.success) || {}).msg || '提交失败'
+            };
         }
 
         res.json({
@@ -570,7 +619,10 @@ router.post('/save', express.json(), async (req, res) => {
             overwritten: existedBefore,
             receptionist: { id: recIdRaw, name: recInfo.receptionistName || '', created: recCreated },
             enabled: enable,
-            today: todayResult,
+            renewEnabled: enable,
+            vqEnabled: enable || openResult.okDays > 0,
+            open: openResult,
+            today: todayAlias,
             warnings: built.warnings || []
         });
     } catch (e) {

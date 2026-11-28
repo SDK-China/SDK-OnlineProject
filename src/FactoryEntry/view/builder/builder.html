@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#eef1f6">
     <title>人员配置生成器</title>
     <link rel="stylesheet" href="/lib/css/bootstrap.min.css">
+    <link rel="stylesheet" href="/FactoryEntry/assets/css/nav.css">
     <style>
         :root { --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --brand: #2563eb; --ok: #059669; --err: #dc2626; }
         * { box-sizing: border-box; }
@@ -17,12 +18,6 @@
         .wrap { max-width: 880px; margin: 0 auto; padding: 16px 14px 60px; }
 
         .topbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 4px 0 14px; }
-        .btn-home {
-            display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 10px;
-            background: #fff; border: 1px solid var(--line); color: var(--ink); text-decoration: none;
-            font-size: 14px; white-space: nowrap;
-        }
-        .btn-home:hover { border-color: #c7d2fe; color: var(--brand); }
         .ttl { font-size: 19px; font-weight: 700; letter-spacing: .3px; }
         .sub { font-size: 13px; color: var(--muted); width: 100%; margin-top: -4px; }
 
@@ -130,17 +125,19 @@
     </style>
 </head>
 <body>
+<div id="feNav" data-max="880px"></div>
+<script src="/FactoryEntry/assets/js/nav.js"></script>
 <div class="wrap">
 
     <div class="topbar">
-        <a class="btn-home" href="/">🏠 返回首页</a>
         <div class="ttl">🪪 人员配置生成器</div>
         <div class="sub">录入资料 + 上传证件 → 自动生成 PERSON_DB 配置代码（无需再抓包解码）</div>
     </div>
 
     <div class="safe">
         🔒 「上传证件」「查工号」「生成代码」都<b>不会发包</b>；
-        <b>只有</b>勾选「同时生成今天的入厂申请」并点「保存到数据库」时，才会真实提交一张访客单。
+        <b>只有</b>勾选「同时生成入厂申请」并点「保存到数据库」时，才会真实提交访客单（<b>区间里每天一张</b>）。
+        勾选它<b>不会</b>顺带开启自动续期 —— 那是上面那个单独的勾，默认关着。
     </div>
 
     <div class="b-tabs">
@@ -241,11 +238,20 @@
         <div class="save-box">
             <div class="save-h">💾 直接存进数据库 <span class="save-sub">不用再复制粘贴了</span></div>
             <div class="save-danger">
-                ⚠️ 这是<b>写数据库</b>的操作；如果勾了「同时生成今天的入厂申请」，还会<b>真实提交一张访客单</b>，无法撤回。
+                ⚠️ 这是<b>写数据库</b>的操作；如果勾了「同时生成入厂申请」，还会<b>真实提交访客单</b>（所选区间里每天一张），无法撤回。
             </div>
-            <label class="save-chk"><input type="checkbox" id="saveEnable" checked> 保存后立即开启，参与自动续期</label>
-            <label class="save-chk"><input type="checkbox" id="saveToday"> 同时生成「今天」的入厂申请
-                <span class="save-warn">（默认不开；要开必须输操作密码，会真实提交访客单）</span></label>
+
+            <label class="save-chk"><input type="checkbox" id="saveEnable"> 保存后加入<b>自动续期</b>名单
+                <span class="save-warn">（默认不开；勾了之后每天夜里到期才会自动出单）</span></label>
+
+            <label class="save-chk"><input type="checkbox" id="saveOpen"> 同时生成入厂申请
+                <span class="save-warn">（默认不开；要开必须输操作密码）</span></label>
+
+            <div class="save-range" id="saveRange" data-off="1">
+                <label class="range-fld"><span>从</span><input type="date" id="openFrom" disabled></label>
+                <label class="range-fld"><span>到</span><input type="date" id="openTo" disabled></label>
+                <div class="range-sum" id="openSum"></div>
+            </div>
             <button class="btn-save" id="saveBtn">💾 保存到数据库</button>
             <div class="save-msg" id="saveMsg"></div>
         </div>
@@ -323,6 +329,29 @@
     .save-chk { display: block; font-size: .82rem; color: #374151; margin: 6px 0; cursor: pointer; }
     .save-chk input { margin-right: 6px; }
     .save-warn { color: #b45309; font-size: .74rem; }
+
+    /* 开单区间：日期两块并排 + 一行合计。未勾选时整体压暗，但仍可见 */
+    .save-range {
+        display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px;
+        margin: 8px 0 2px; padding: 10px 11px;
+        border: 1px solid #e5e7eb; border-radius: 10px; background: #fbfcfe;
+        transition: opacity .15s ease-out;
+    }
+    .save-range[data-off="1"] { opacity: .45; }
+    .range-fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .range-fld > span { font-size: .72rem; color: #6b7280; }
+    .range-fld input {
+        width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid #e5e7eb; border-radius: 8px;
+        font-size: 13px; color: #111827; background: #fff; outline: none;
+    }
+    .range-fld input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+    .range-fld input:disabled { background: #f3f4f6; color: #9ca3af; }
+    .range-sum { grid-column: 1 / -1; font-size: .74rem; color: #374151; line-height: 1.5; }
+    .range-sum b { color: #b45309; }
+    .range-sum.bad { color: #dc2626; }
+    .range-sum.bad b { color: #dc2626; }
+    /* 极窄屏：两个日期并排会把日期挤成省略号，改成上下 */
+    @media (max-width: 420px) { .save-range { grid-template-columns: 1fr; } }
     .save-danger {
         background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c;
         border-radius: 8px; padding: 9px 12px; font-size: .78rem; line-height: 1.6; margin-bottom: 12px;
@@ -391,7 +420,8 @@
                 <select id="parseRec"><option value="">加载中…</option></select>
             </div>
             <div id="parseRecInfo" class="rec-info"></div>
-            <label class="save-chk"><input type="checkbox" id="parseEnable" checked> 保存后立即开启，参与自动续期</label>
+            <label class="save-chk"><input type="checkbox" id="parseEnable"> 保存后加入<b>自动续期</b>名单
+                <span class="save-warn">（默认不开）</span></label>
             <button type="button" class="rec-btn" style="width:100%;margin-bottom:8px" onclick="parseConfigCode()">🔍 解析代码</button>
             <div id="parseResult" class="parse-result"></div>
             <button type="button" class="btn-save" id="parseSaveBtn" onclick="saveParsed()" style="display:none">💾 保存到数据库</button>
@@ -908,76 +938,99 @@ function switchPane(btn) {
 (function () {
     var state = 0;          // 0=未比对 1=已比对待确认 2=待发包确认
     var lastCheck = null;
-    var todayPwd = "";      // 勾选「今天开单」时验过的密码，保存时直接复用
-
-
-
-    // ⛔ 「今天开单」默认不开：要勾上必须先输对操作密码
-
-    (function () {
-
-        var box = el("saveToday");
-
-        if (!box) return;
-
-        box.addEventListener("change", function () {
-
-            if (!box.checked) { todayPwd = ""; return; }
-
-            var p = prompt("要生成「今天」的入厂申请，请输入操作密码：\n\n（这会真实提交一张访客单，无法撤回）");
-
-            if (!p) { box.checked = false; todayPwd = ""; return; }
-
-            fetch("/FactoryEntry/Admin/api/login", {
-
-                method: "POST",
-
-                headers: { "Content-Type": "application/json" },
-
-                body: JSON.stringify({ pwd: p })
-
-            }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (j) {
-
-                if (!j || !j.ok) {
-
-                    box.checked = false; todayPwd = "";
-
-                    alert("密码错误，已取消「今天开单」");
-
-                    return;
-
-                }
-
-                todayPwd = p;
-
-                msg("已确认：保存时会同时提交今天的入厂申请", "warn");
-
-            }).catch(function () {
-
-                box.checked = false; todayPwd = "";
-
-                alert("密码校验失败，已取消「今天开单」");
-
-            });
-
-        });
-
-    })();
-
+    var openPwd = "";       // 勾选「同时生成入厂申请」时验过的密码，保存时直接复用
 
     function el(id) { return document.getElementById(id); }
     function msg(t, cls) { var m = el("saveMsg"); if (m) { m.textContent = t; m.className = "save-msg " + (cls || ""); } }
+
+    // ---------- 开单日期区间 ----------
+    function bjToday() { return new Date(Date.now() + 28800000).toISOString().slice(0, 10); }
+    function dayShift(n) {
+        var base = Date.parse(bjToday() + 'T00:00:00+08:00');
+        return new Date(base + n * 86400000 + 28800000).toISOString().slice(0, 10);
+    }
+    function daysBetween(a, b) {
+        var x = Date.parse(a + 'T00:00:00+08:00'), y = Date.parse(b + 'T00:00:00+08:00');
+        if (!isFinite(x) || !isFinite(y)) return 0;
+        return Math.round((y - x) / 86400000) + 1;
+    }
+    // 区间是否可用：{days, bad, text}
+    function rangeInfo() {
+        var from = (el("openFrom").value || '').trim();
+        var to = (el("openTo").value || '').trim();
+        if (!from || !to) return { days: 0, bad: true, text: '请把开始和结束日期都选上' };
+        if (to < from) return { days: 0, bad: true, text: '结束日期不能早于开始日期' };
+        var d = daysBetween(from, to);
+        if (!(d > 0)) return { days: 0, bad: true, text: '日期不合法' };
+        if (d > 31) return { days: 0, bad: true, text: '一次最多开 31 天，现在是 ' + d + ' 天' };
+        return { days: d, bad: false, text: '从 ' + from + ' 到 ' + to + '，<b>共 ' + d + ' 张访客单</b>（每天一张）' };
+    }
+    function syncRange() {
+        var on = el("saveOpen").checked;
+        el("saveRange").setAttribute("data-off", on ? "0" : "1");
+        el("openFrom").disabled = !on;
+        el("openTo").disabled = !on;
+        var sum = el("openSum");
+        if (!on) { sum.className = "range-sum"; sum.innerHTML = "不勾就只入库，不提交任何单据"; return; }
+        var r = rangeInfo();
+        sum.className = "range-sum" + (r.bad ? " bad" : "");
+        sum.innerHTML = r.text;
+    }
+
+    (function initRange() {
+        var today = bjToday();
+        var from = el("openFrom"), to = el("openTo");
+        if (!from || !to) return;
+        from.min = today; from.max = dayShift(30); from.value = today;
+        to.min = today; to.max = dayShift(30); to.value = today;
+        from.addEventListener("change", function () {
+            // 开始日期挪到结束之后，把结束一起带过去，少一次报错
+            if (to.value && to.value < from.value) to.value = from.value;
+            syncRange();
+        });
+        to.addEventListener("change", syncRange);
+    })();
+
+    // ⛔ 开单默认不开：勾上必须先输对操作密码
+    (function () {
+        var box = el("saveOpen");
+        if (!box) return;
+        box.addEventListener("change", function () {
+            if (!box.checked) { openPwd = ""; syncRange(); return; }
+            var p = prompt("要生成入厂申请，请输入操作密码：\n\n（区间里每天都会真实提交一张访客单，无法撤回）");
+            if (!p) { box.checked = false; openPwd = ""; syncRange(); return; }
+            fetch("/FactoryEntry/Admin/api/login", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ pwd: p })
+            }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (j) {
+                if (!j || !j.ok) {
+                    box.checked = false; openPwd = "";
+                    syncRange();
+                    alert("密码错误，已取消「同时生成入厂申请」");
+                    return;
+                }
+                openPwd = p;
+                syncRange();
+                var r = rangeInfo();
+                msg(r.bad ? r.text : "已确认：保存时会为这段区间每天各提交一张访客单", "warn");
+            });
+        });
+    })();
 
     function readForm() {
         var payload = window.__lastPayload;
         if (!payload) return null;
         var rec = el("recId");
+        var open = el("saveOpen").checked;
         return {
             payload: payload,
             loc: el("saveLoc").value,
             recId: rec && rec.value ? rec.value.trim() : "",
             enable: el("saveEnable").checked,
-            openToday: el("saveToday").checked && el("saveEnable").checked
+            open: open,
+            from: open ? (el("openFrom").value || '') : '',
+            to: open ? (el("openTo").value || '') : ''
         };
     }
 
@@ -994,6 +1047,12 @@ function switchPane(btn) {
         var f = readForm();
         if (!f) return alert("请先点「生成配置代码」");
         if (!f.recId) return alert("请先填「接待人工号」—— 每个人必须有接待人");
+
+        var r = null;
+        if (f.open) {
+            r = rangeInfo();
+            if (r.bad) return alert(r.text);
+        }
 
         el("saveBtn").disabled = true;
         el("saveBtn").textContent = "比对中…";
@@ -1014,6 +1073,12 @@ function switchPane(btn) {
             if (j.recSource === "local") lines.push("✅ 接待人已在库：" + ((j.recInfo && j.recInfo.receptionistName) || f.recId));
             else if (j.recSource === "company") lines.push("🆕 接待人未入库，保存时会新建：" + ((j.recInfo && (j.recInfo.receptionistName || j.recInfo.name)) || f.recId));
             else lines.push("❌ 查不到接待人工号，无法保存");
+
+            if (j.personExists) {
+                lines.push("当前状态：自动续期 " + (j.renewEnabled ? "已开启" : "未开启") + " · 访客通 " + (j.vqEnabled ? "已开启" : "未开启"));
+                // 覆盖保存时把勾还原成他现在的真实状态，别用"默认不勾"顺手把老员工的续期关掉
+                if (el("saveEnable")) el("saveEnable").checked = !!j.renewEnabled;
+            }
 
             if (!j.canSave) {
                 msg(lines.join("\n"), "err");
@@ -1037,12 +1102,11 @@ function switchPane(btn) {
             }
 
             state = 1;
-            msg(lines.join("\n") + "\n\n确认无误请再点一次下方按钮", "warn");
-            if (f.openToday) {
-                resetBtn("⚠️ 确认保存并真实发包", "danger");
-            } else {
-                resetBtn("⚠️ 确认保存（不开今天的单）", "warn");
-            }
+            var tail = f.open
+                ? ("\n\n将提交 " + r.days + " 张访客单（" + f.from + " ~ " + f.to + "，每天一张）")
+                : "\n\n本次不会提交任何访客单";
+            msg(lines.join("\n") + tail + "\n\n确认无误请再点一次下方按钮", "warn");
+            resetBtn(f.open ? ("⚠️ 确认保存并提交 " + r.days + " 张单") : "⚠️ 确认保存（不提交单据）", f.open ? "danger" : "warn");
         }).catch(function (e) {
             msg("❌ " + e.message, "err");
             resetBtn("💾 保存到数据库", "");
@@ -1054,19 +1118,21 @@ function switchPane(btn) {
     function doConfirm() {
         var f = readForm();
         if (!f) return;
-        if (state === 1) {
-            if (f.openToday) {
-                if (!confirm("⚠️⚠️ 最后确认：将真实提交「今天」的入厂申请\n\n"
-                    + "厂区：" + (f.loc === "PengDing" ? "鹏鼎" : "礼鼎") + "\n"
-                    + "姓名：" + (f.payload.name || "") + "\n"
-                    + "接待人：" + f.recId + "\n\n"
-                    + "这会创建一张真实的访客单，无法撤回。\n\n确定提交？")) return;
-                state = 2;
-                doSave();
-            } else {
-                if (!confirm("确认保存到数据库？（不会开今天的单）")) return;
-                doSave();
-            }
+        if (state !== 1) return;
+        if (f.open) {
+            var r = rangeInfo();
+            if (r.bad) return alert(r.text);
+            if (!confirm("⚠️⚠️ 最后确认：将真实提交 " + r.days + " 张入厂申请\n\n"
+                + "厂区：" + (f.loc === "PengDing" ? "鹏鼎" : "礼鼎") + "\n"
+                + "姓名：" + (f.payload.name || "") + "\n"
+                + "接待人：" + f.recId + "\n"
+                + "日期：" + f.from + " ~ " + f.to + "（每天一张，共 " + r.days + " 张）\n\n"
+                + "这会创建真实的访客单，无法撤回。\n\n确定提交？")) return;
+            state = 2;
+            doSave();
+        } else {
+            if (!confirm("确认保存到数据库？（不会提交任何单据）")) return;
+            doSave();
         }
     }
 
@@ -1074,10 +1140,7 @@ function switchPane(btn) {
     function doSave() {
         var f = readForm();
         if (!f) return;
-        // 勾了「今天开单」且已经验过密码 → 直接用；否则照旧问
-
-        var pwd = (f.openToday && todayPwd) ? todayPwd : prompt("请输入操作密码：");
-
+        var pwd = (f.open && openPwd) ? openPwd : prompt("请输入操作密码：");
         if (!pwd) { resetBtn("💾 保存到数据库", ""); state = 0; return; }
 
         var btn = el("saveBtn");
@@ -1089,18 +1152,24 @@ function switchPane(btn) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 loc: f.loc, pwd: pwd, payload: f.payload,
-                receptionistId: f.recId, enable: f.enable, openToday: f.openToday,
+                receptionistId: f.recId,
+                enable: f.enable,
+                openRange: f.open ? { from: f.from, to: f.to } : null,
                 allowOverwrite: true   // 前面已要求手输「覆盖」才走到这里
             })
         }).then(function (r) { return r.json(); }).then(function (j) {
             if (!j.ok) throw new Error(j.msg || "保存失败");
             var out = "✅ 已保存：" + j.name + " → " + (j.receptionist.name || j.receptionist.id);
             if (j.receptionist.created) out += "（接待人已新建入库）";
-            out += "\n参与续期：" + (j.enabled ? "已开启" : "已关闭");
-            if (j.today && j.today.submitted) {
-                out += "\n今日开单（" + (j.today.date || "") + "）：" + (j.today.success ? "✅ 已提交" : "❌ " + j.today.msg);
+            out += "\n自动续期：" + (j.renewEnabled ? "已加入（到期会自动出单）" : "未加入");
+            out += "\n访客通：" + (j.vqEnabled ? "已开启" : "未开启");
+            var o = j.open || {};
+            if (o.submitted) {
+                out += "\n开单（" + o.from + " ~ " + o.to + "）：" + o.okDays + "/" + o.totalDays + " 张成功";
+                var bad = (o.dates || []).filter(function (d) { return !d.success; });
+                if (bad.length) out += "\n" + bad.map(function (d) { return "❌ " + d.date + " " + (d.msg || "失败"); }).join("\n");
             }
-            msg(out, (j.today && j.today.submitted && !j.today.success) ? "err" : "ok");
+            msg(out, (o.submitted && o.okDays < o.totalDays) ? "err" : "ok");
             state = 0;
             resetBtn("💾 保存到数据库", "");
         }).catch(function (e) {
@@ -1119,7 +1188,10 @@ function switchPane(btn) {
     document.addEventListener("DOMContentLoaded", function () {
         var btn = el("saveBtn");
         if (btn) btn.addEventListener("click", window.saveToDb);
+        if (el("saveOpen")) syncRange();
     });
+    // 脚本在 body 末尾，元素已经在，直接同步一次（DOMContentLoaded 只是兜底）
+    if (el("saveOpen")) syncRange();
 })();
 
 // ==========================================
@@ -1440,7 +1512,7 @@ function switchPane(btn) {
 
 /* 触屏基础：去掉点击蓝框与双击缩放等待 */
 html { -webkit-tap-highlight-color: transparent; }
-button, .pick, .btn-gen, .btn-save, .rec-btn, .del, .btn-home, .btn-copy { touch-action: manipulation; }
+button, .pick, .btn-gen, .btn-save, .rec-btn, .del, .btn-copy { touch-action: manipulation; }
 a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1454,8 +1526,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45
     [id] { scroll-margin-top: 68px; }
 
     .topbar { gap: 10px; padding: 2px 0 10px; }
-    .btn-home { min-height: 34px; padding: 0 11px; font-size: 12.5px; border-radius: 9px; flex: 0 0 auto; }
-    .ttl { font-size: 16.5px; letter-spacing: .2px; min-width: 0; }
+        .ttl { font-size: 16.5px; letter-spacing: .2px; min-width: 0; }
     .sub { font-size: 12.5px; line-height: 1.65; margin-top: 2px; }
 
     /* 首屏别被提示条吃掉 */
