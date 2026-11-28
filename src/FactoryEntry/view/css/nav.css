@@ -98,24 +98,29 @@
     outline-offset: 2px;
 }
 
-/* 窄屏：品牌让位，入口换行铺满。
-   ⚠️ 不用"横滑"：7 个入口横滑会把最常用的「配置管理」推到屏幕外，
-      右边还露出半截胶囊。换行后所有入口一眼可见，也不会横向溢出。 */
+/* 窄屏：品牌让位，入口横向滑动（保持顶栏只有一行 50px）
+   · 两边留 4px 内边距，滚到尽头时胶囊不贴边
+   · 当前页由 nav.js 自动滚进视野，所以最常用的入口永远在屏幕上
+   · 滑到尽头不再带动整页横移（overscroll-behavior） */
 @media (max-width: 720px) {
     .fe-nav__in {
-        height: auto;
+        height: 50px;
         max-width: none;
-        padding: 7px 10px 8px;
-        display: block;
+        padding: 0 6px;
+        gap: 0;
     }
     .fe-nav__brand { display: none; }
     .fe-nav__links {
-        flex-wrap: wrap;
-        justify-content: center;
-        row-gap: 3px;
-        column-gap: 2px;
+        flex: 1 1 auto;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 2px 4px;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-x: contain;
     }
-    .fe-nav__link { height: 30px; padding: 0 9px; font-size: .78rem; }
+    .fe-nav__links::-webkit-scrollbar { display: none; }
+    .fe-nav__link { flex: 0 0 auto; height: 32px; padding: 0 9px; font-size: .78rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -50,9 +50,10 @@
         + '</div>';
 
     // 窄屏把当前入口滚进可视区（否则进来先看到"首页"，以为高亮丢了）
+    // ⚠️ 用两者相对同一 offsetParent 的差值：容器的 offsetLeft 不一定为 0
+    var box = host.querySelector('.fe-nav__links');
     var cur = host.querySelector('.fe-nav__link.is-active');
-    if (cur && host.querySelector('.fe-nav__links').scrollWidth > host.querySelector('.fe-nav__links').clientWidth) {
-        var box = host.querySelector('.fe-nav__links');
-        box.scrollLeft = Math.max(0, cur.offsetLeft - 12);
+    if (box && cur && box.scrollWidth > box.clientWidth + 2) {
+        box.scrollLeft = Math.max(0, cur.offsetLeft - box.offsetLeft - 8);
     }
 })();

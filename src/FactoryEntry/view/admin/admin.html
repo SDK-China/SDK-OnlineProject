@@ -13,15 +13,21 @@
     <div id="feNav"></div>
     <script src="/FactoryEntry/assets/js/nav.js"></script>
 
-<div id="gate" class="gate">
+<div class="container" id="gate">
     <div class="gate-box">
-        <div class="gate-icon">🔐</div>
-        <h5>配置管理</h5>
-        <p class="gate-tip">请输入操作密码</p>
-        <input type="password" id="gatePwd" class="form-control" placeholder="操作密码" autocomplete="current-password"
-               onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin();}">
+        <div class="gate-hd">
+            <span class="gate-lock" aria-hidden="true">🔐</span>
+            <div class="gate-hd-t">
+                <h5>改配置要验一次密码</h5>
+                <p class="gate-tip">这里动的是自动续期真正要用的名单，误改会直接出成错误的单。</p>
+            </div>
+        </div>
+        <div class="gate-row">
+            <input type="password" id="gatePwd" class="form-control" placeholder="操作密码" autocomplete="current-password"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin();}">
+            <button class="btn btn-primary" id="gateBtn" onclick="doLogin()">进入</button>
+        </div>
         <div class="gate-err" id="gateErr"></div>
-        <button class="btn btn-primary w-100 mt-2" id="gateBtn" onclick="doLogin()">进入</button>
     </div>
 </div>
 
@@ -91,21 +97,6 @@
     </div>
 </div>
 
-<!-- 通用确认：危险动作先问一句，把数字写清楚 -->
-<div class="modal fade" id="askDlg" tabindex="-1">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content" style="border-radius:12px; overflow:hidden">
-            <div class="modal-header py-2"><h6 class="modal-title" id="askTitle">确认</h6>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-            <div class="modal-body" id="askBody"></div>
-            <div class="modal-footer py-2">
-                <button type="button" class="btn btn-light btn-sm" id="askNo" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary btn-sm" id="askYes">确定</button>
-            </div>
-        </div>
-    </div>
-</div>
-
 <!-- 访客通体检：谁的访客证已经不用看了 -->
 <div class="modal fade" id="auditDlg" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
@@ -138,6 +129,23 @@
     </div>
 </div>
 
+<!-- ⚠️ 通用确认层必须放在所有弹层之后：
+     同一 z-index 时，DOM 靠后的元素在上层。放在前面会被「访客通体检」这类
+     后出现的弹层盖住，表现为"点了没反应，关掉下层才看到确认框"。 -->
+<div class="modal fade" id="askDlg" tabindex="-1" data-bs-backdrop="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius:12px; overflow:hidden">
+            <div class="modal-header py-2"><h6 class="modal-title" id="askTitle">确认</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body" id="askBody"></div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-light btn-sm" id="askNo" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary btn-sm" id="askYes">确定</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script src="/lib/js/bootstrap.bundle.min.js"></script>
 <script>
 let DATA = null, CUR = null, KW = '', ADMIN_PWD = '';
@@ -158,6 +166,7 @@ async function doLogin(){
         ADMIN_PWD = pwd;
         document.getElementById('gate').style.display = 'none';
         document.getElementById('mainWrap').style.display = '';
+        window.scrollTo(0, 0);
         load();
     }catch(e){
         err.textContent = e.message || '密码错误';
@@ -428,7 +437,15 @@ function askDialog(opt){
         yes.onclick = function(){ finish(true); };
         no.onclick = function(){ finish(false); };
         dlg.addEventListener('hidden.bs.modal', onHide);
+        // 确认层要压在别的弹层之上：弹层本身靠 #askDlg 的 z-index，
+        // 它那层暗色遮罩要单独抬 —— Bootstrap 给每个弹层各插一个 .modal-backdrop，
+        // 默认都是 1050，会被下面的弹层（1055）盖住，看起来像"点了没反应"
+        const bdBefore = document.querySelectorAll('.modal-backdrop').length;
         bootstrap.Modal.getOrCreateInstance(dlg).show();
+        setTimeout(function(){
+            const bds = document.querySelectorAll('.modal-backdrop');
+            if (bds.length > bdBefore) bds[bds.length - 1].style.zIndex = '1080';
+        }, 0);
     });
 }
 
