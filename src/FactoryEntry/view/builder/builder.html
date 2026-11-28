@@ -35,6 +35,7 @@
         .card-h { font-size: 15px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
 
         .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+        .grid2 > * { min-width: 0; }          /* 栅格子项默认 min-width:auto，会被长文件名撑爆 */
         @media (max-width: 620px) { .grid2 { grid-template-columns: 1fr; } }
         .fld { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
         .fld > span { font-size: 13px; color: var(--muted); }
@@ -46,7 +47,7 @@
         .fld input:focus, .fld select:focus { border-color: var(--brand); background: #fff; }
         .hint { font-size: 12.5px; color: var(--muted); margin-top: 12px; line-height: 1.6; }
 
-        .drop { border: 1.5px dashed #cbd5e1; border-radius: 12px; padding: 12px; background: #fbfcfe; }
+        .drop { border: 1.5px dashed #cbd5e1; border-radius: 12px; padding: 12px; background: #fbfcfe; min-width: 0; }
         .drop:active { background: #f1f5ff; }
         .drop-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
         .drop-t { font-size: 13.5px; font-weight: 600; }
@@ -56,8 +57,9 @@
             border-radius: 9px; padding: 6px 12px; font-size: 13px; white-space: nowrap; cursor: pointer;
         }
         .pick:disabled { opacity: .5; cursor: not-allowed; }
-        .files { display: flex; flex-direction: column; gap: 6px; }
+        .files { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
         .file-row {
+            min-width: 0;
             display: flex; align-items: center; gap: 8px; font-size: 12.5px;
             background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px;
         }
@@ -193,6 +195,52 @@
         <div class="grid2" id="dropWrap"></div>
         <div class="hint">
             免冠照片由浏览器直传钉钉图片服务；其余附件经本服务器中转（Vercel 部署时单个文件需 ≤ 4.5MB，本地运行不受限）。
+        </div>
+    </div>
+
+    <div class="card" id="outCard" style="display:none; margin-top:14px;">
+        <div class="card-h out-h">
+            <span>生成的配置代码</span>
+            <button class="btn-copy" id="copyBtn">复制代码</button>
+        </div>
+        <pre id="codeBox"></pre>
+        <div class="warn" id="warnBox" style="display:none;"></div>
+
+        <div class="snippet" id="outRecSnip" style="display:none;">
+            <div class="snip-h">
+                <span>接待人配置（同上）</span>
+                <button type="button" class="btn-copy sm" data-copy-for="outRec">复制</button>
+            </div>
+            <pre class="vline" id="outRec"></pre>
+        </div>
+
+        <div class="snippet">
+            <div class="snip-h">
+                <span>PERSON_DB 的键（= 证件号 Base64）</span>
+                <button type="button" class="btn-copy sm" data-copy-for="outKey">复制键</button>
+            </div>
+            <pre class="vline" id="outKey"></pre>
+        </div>
+
+        <div class="snippet">
+            <div class="snip-h">
+                <span>访客通监控：LOC_CONFIGS.query.visitorIdNos 里加一行</span>
+                <button type="button" class="btn-copy sm" data-copy-for="outVisitor">复制这一行</button>
+            </div>
+            <pre class="vline" id="outVisitor"></pre>
+        </div>
+
+        <!-- 🌟 直接存进数据库 -->
+        <div class="save-box">
+            <div class="save-h">💾 直接存进数据库 <span class="save-sub">不用再复制粘贴了</span></div>
+            <div class="save-danger">
+                ⚠️ 这是<b>写数据库</b>的操作；如果勾了「同时生成今天的入厂申请」，还会<b>真实提交一张访客单</b>，无法撤回。
+            </div>
+            <label class="save-chk"><input type="checkbox" id="saveEnable" checked> 保存后立即开启，参与自动续期</label>
+            <label class="save-chk"><input type="checkbox" id="saveToday"> 同时生成「今天」的入厂申请
+                <span class="save-warn">（默认不开；要开必须输操作密码，会真实提交访客单）</span></label>
+            <button class="btn-save" id="saveBtn">💾 保存到数据库</button>
+            <div class="save-msg" id="saveMsg"></div>
         </div>
     </div>
 
@@ -344,51 +392,6 @@
         </div>
     </div>
 
-    <div class="card" id="outCard" style="display:none; margin-top:14px;">
-        <div class="card-h out-h">
-            <span>生成的配置代码</span>
-            <button class="btn-copy" id="copyBtn">复制代码</button>
-        </div>
-        <pre id="codeBox"></pre>
-        <div class="warn" id="warnBox" style="display:none;"></div>
-
-        <div class="snippet" id="outRecSnip" style="display:none;">
-            <div class="snip-h">
-                <span>接待人配置（同上）</span>
-                <button type="button" class="btn-copy sm" data-copy-for="outRec">复制</button>
-            </div>
-            <pre class="vline" id="outRec"></pre>
-        </div>
-
-        <div class="snippet">
-            <div class="snip-h">
-                <span>PERSON_DB 的键（= 证件号 Base64）</span>
-                <button type="button" class="btn-copy sm" data-copy-for="outKey">复制键</button>
-            </div>
-            <pre class="vline" id="outKey"></pre>
-        </div>
-
-        <div class="snippet">
-            <div class="snip-h">
-                <span>访客通监控：LOC_CONFIGS.query.visitorIdNos 里加一行</span>
-                <button type="button" class="btn-copy sm" data-copy-for="outVisitor">复制这一行</button>
-            </div>
-            <pre class="vline" id="outVisitor"></pre>
-        </div>
-
-        <!-- 🌟 直接存进数据库 -->
-        <div class="save-box">
-            <div class="save-h">💾 直接存进数据库 <span class="save-sub">不用再复制粘贴了</span></div>
-            <div class="save-danger">
-                ⚠️ 这是<b>写数据库</b>的操作；如果勾了「同时生成今天的入厂申请」，还会<b>真实提交一张访客单</b>，无法撤回。
-            </div>
-            <label class="save-chk"><input type="checkbox" id="saveEnable" checked> 保存后立即开启，参与自动续期</label>
-            <label class="save-chk"><input type="checkbox" id="saveToday"> 同时生成「今天」的入厂申请
-                <span class="save-warn">（默认不开；要开必须输操作密码，会真实提交访客单）</span></label>
-            <button class="btn-save" id="saveBtn">💾 保存到数据库</button>
-            <div class="save-msg" id="saveMsg"></div>
-        </div>
-    </div>
 
 </div>
 <div class="toast" id="toast"></div>
@@ -495,6 +498,7 @@
             var nm = document.createElement("span");
             nm.className = "file-name";
             nm.textContent = f.name;
+            nm.title = f.name;                         // 悬停看完整文件名
 
             var sz = document.createElement("span");
             sz.className = "file-size";
@@ -1486,7 +1490,8 @@ a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45
 
     /* 文件名单独占一行，不再和状态挤成一坨 */
     .file-row { flex-wrap: wrap; row-gap: 5px; font-size: 12.5px; padding: 7px 9px; }
-    .file-name { flex: 1 1 100%; white-space: normal; word-break: break-all; }
+    /* 长文件名只占一行，超出省略号；完整名字看 title 或点「查看」 */
+    .file-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
     .thumb { width: 36px; height: 36px; margin-left: 6px; }
     .view-link { margin-left: 8px; }
     .del { margin-left: 6px; font-size: 17px; padding: 0 6px; }
@@ -1564,6 +1569,21 @@ a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45
     .b-tabs { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
     .cta { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
 }
+/* ---------- 下拉框：自绘箭头（原生箭头在部分浏览器/主题下几乎看不见） ---------- */
+.fld select, .rec-row select, .save-row select {
+    -webkit-appearance: none; appearance: none;
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.4 1.9 6 6.3l4.6-4.4' fill='none' stroke='%2364748b' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    background-size: 12px 8px;
+    padding-right: 34px !important;
+}
+.fld select:focus, .rec-row select:focus, .save-row select:focus {
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.4 1.9 6 6.3l4.6-4.4' fill='none' stroke='%232563eb' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+/* 三星等系统浏览器会强制给 select 加内阴影，抹平 */
+.fld select, .rec-row select, .save-row select { background-clip: padding-box; text-overflow: ellipsis; }
+
 </style>
 </body>
 </html>
