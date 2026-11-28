@@ -4,18 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#eef1f6">
-    <!-- 这一页是浅色设计：明确告诉浏览器"只支持浅色"，系统暗黑/自动反色时
-         浏览器就不会把原生表单控件（下拉箭头、勾选框）画成浅色系，
-         否则深色环境下箭头是浅灰画在浅灰底上，等于看不见 -->
-    <meta name="color-scheme" content="only light">
-    <meta name="supported-color-schemes" content="light">
     <title>人员配置生成器</title>
     <link rel="stylesheet" href="/lib/css/bootstrap.min.css">
     <style>
-        :root {
-            color-scheme: only light;            /* 拒绝 Chrome「自动深色主题」反色，原生控件永远按浅色画 */
-            --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --brand: #2563eb; --ok: #059669; --err: #dc2626;
-        }
+        :root { --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --brand: #2563eb; --ok: #059669; --err: #dc2626; }
         * { box-sizing: border-box; }
         body {
             margin: 0; background: #f5f7fb; color: var(--ink);
