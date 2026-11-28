@@ -8,31 +8,13 @@ const CFG = require('../config/PersonConfigBuilder');
 // ===== 存库相关 =====
 const { LOC_CONFIGS } = require('../config/FactoryEntryReport');
 const configStore = require('../service/ConfigStore');
-const feSvc = require('../service/FactoryEntryReport');
 
 const ADMIN_PWD = '123123';
 
-// 开单日期区间的解析与校验：与配置管理共用 service/OpenRange
-const { todayStartTs, dateToStartTs, tsToDate, buildDateRange } = require('../service/OpenRange');
-
-// 从配置里取某人的接待人（用于生成单）
-const resolveConf = (loc, idBase64) => {
-    const cfg = LOC_CONFIGS[loc];
-    if (!cfg) return null;
-    const confs = feSvc.normalizeCustomReceptionists((cfg.customReceptionists || {})[idBase64]);
-    if (!confs.length) return null;
-    const raw = confs[0];
-    const info = (cfg.receptionists || {})[raw.receptionistId] || {};
-    return Object.assign({}, raw, {
-        receptionistName: info.receptionistName || "",
-        receptionDepartment: info.receptionDepartment,
-        receptionistPhone: info.receptionistPhone,
-        visitReason: info.visitReason,
-        renewThreshold: info.renewThreshold,
-        renewDays: info.renewDays,
-        keepNormal: false
-    });
-};
+// 开单规则与节奏：与配置管理共用 service/OpenRange / OpenRunner
+const { buildDateRange, PACKET_INTERVAL_MS, MAX_PACKETS_PER_RUN, estimateSeconds } = require('../service/OpenRange');
+const { openNdjson } = require('../service/ProgressStream');
+const { runOpen } = require('../service/OpenRunner');
 
 // 上传一个附件
 router.post('/attach', express.raw({ type: () => true, limit: '25mb' }), async (req, res) => {
@@ -471,18 +453,16 @@ router.post('/save', express.json(), async (req, res) => {
         //    第二天夜里就开始自动出单 —— 这正是要杜绝的隐式开启。
         const enable = body.enable === true;
 
-        // 开单区间：新前端传 openRange:{from,to}（逐天各一张单）
-        //          老前端传 openToday:true 当作「只开今天」
-        let openDates = [];
-        if (body.openRange) {
-            // 传了区间却没给开始日期：明确报错，别静默当成"不开单"
-            if (!body.openRange.from) {
-                return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: '开单区间缺少开始日期' });
-            }
-            try { openDates = buildDateRange(body.openRange.from, body.openRange.to || body.openRange.from); }
-            catch (e) { return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message }); }
-        } else if (body.openToday === true) {
-            openDates = [tsToDate(todayStartTs())];
+        // ⛔ 开单不再走这里：开单要按 5 秒节奏逐张提交、并实时回报每一张，
+        //    那是流式接口 /FactoryEntry/Builder/open-range 的事。
+        //    这里收到 openRange / openToday 说明页面还是旧版本（缓存没刷），必须说清楚，
+        //    绝不能"保存成功但一张单都没开"。
+        if (body.openRange || body.openToday === true) {
+            return res.status(409).json({
+                ok: false,
+                code: 'CLIENT_OUTDATED',
+                msg: '页面版本过旧：开单已改成带进度的逐张提交，请刷新页面后再保存（这次没有写入任何数据）'
+            });
         }
 
         if (!recIdRaw) return res.status(400).json({ ok: false, msg: '请指定接待人工号（每个人必须有接待人）' });
@@ -557,60 +537,6 @@ router.post('/save', express.json(), async (req, res) => {
 
         await configStore.hydrate(LOC_CONFIGS, { force: true });
 
-        // 6) 开单：区间内每天各一张（只开一天就是一张）
-        //    开成的人自动进访客通名单 —— 刚开出来的单本来就该能在访客通查到
-        const openResult = {
-            submitted: false, from: '', to: '', days: 0,
-            dates: [], okDays: 0, totalDays: 0, reason: '未勾选'
-        };
-        if (openDates.length) {
-            const cfg = LOC_CONFIGS[loc];
-            const conf = resolveConf(loc, key);
-            openResult.submitted = true;
-            openResult.reason = '';
-            openResult.from = openDates[0];
-            openResult.to = openDates[openDates.length - 1];
-            openResult.days = openDates.length;
-            openResult.totalDays = openDates.length;
-
-            for (const date of openDates) {
-                let one = { date, success: false, msg: '' };
-                try {
-                    const { fullPostBody } = cfg.buildPayload([key], dateToStartTs(date), cfg, conf);
-                    const r = await feSvc.submitApplication({
-                        targetDate: date,
-                        people: built.name,
-                        encodedBody: fullPostBody
-                    }, cfg);
-                    one.success = !!(r && r.success !== false);
-                    one.msg = one.success ? '' : ((r && r.msg) || '提交被拒绝');
-                } catch (e) {
-                    one.msg = e.message;
-                }
-                if (one.success) openResult.okDays++;
-                openResult.dates.push(one);
-                console.log("   [生成器] 开单 " + loc + " / " + built.name + " → " + date
-                    + " : " + (one.success ? '成功' : '失败 ' + one.msg));
-            }
-
-            if (openResult.okDays > 0) {
-                await configStore.addPeopleToVq(loc, [key]);
-                await configStore.hydrate(LOC_CONFIGS, { force: true });
-            }
-        }
-
-        let todayAlias = { submitted: false, reason: openResult.reason };
-        if (openResult.submitted) {
-            todayAlias = {
-                submitted: true,
-                date: openResult.from,
-                success: openResult.okDays > 0,
-                msg: openResult.okDays === openResult.totalDays
-                    ? '已提交'
-                    : (openResult.dates.find(d => !d.success) || {}).msg || '提交失败'
-            };
-        }
-
         res.json({
             ok: true,
             loc,
@@ -620,14 +546,62 @@ router.post('/save', express.json(), async (req, res) => {
             receptionist: { id: recIdRaw, name: recInfo.receptionistName || '', created: recCreated },
             enabled: enable,
             renewEnabled: enable,
-            vqEnabled: enable || openResult.okDays > 0,
-            open: openResult,
-            today: todayAlias,
+            vqEnabled: enable,
+            // 开单结果在 /open-range 的流里逐张回报
             warnings: built.warnings || []
         });
     } catch (e) {
         console.error("   [生成器] 保存失败：" + e.message);
         res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+// ==========================================
+// 开单（流式）：保存成功之后调这里，按固定节奏逐张提交并实时回报
+// 入参：{ pwd, loc, key, from, to }
+// 返回 NDJSON：start / plan / sending / packet / done / error
+// 节奏与自动续期一致（默认每张间隔 5 秒）
+// ==========================================
+router.post('/open-range', express.json(), async (req, res) => {
+    const body = req.body || {};
+    if (body.pwd !== ADMIN_PWD) return res.status(401).json({ ok: false, msg: '密码错误' });
+
+    const loc = String(body.loc || '').trim();
+    const key = String(body.key || '').trim();
+    if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
+    if (!key || !LOC_CONFIGS[loc].personDb[key]) return res.status(404).json({ ok: false, msg: '人员不存在，请先保存' });
+
+    let dates;
+    try { dates = buildDateRange(body.from, body.to || body.from); }
+    catch (e) { return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message }); }
+
+    if (dates.length > MAX_PACKETS_PER_RUN) {
+        return res.status(400).json({
+            ok: false, code: 'TOO_MANY_PACKETS',
+            msg: '一次最多开 ' + MAX_PACKETS_PER_RUN + ' 天（每天一张），请分几次'
+        });
+    }
+
+    const stream = openNdjson(res);
+    try {
+        stream.send({
+            type: 'start',
+            total: dates.length, days: dates.length,
+            from: dates[0], to: dates[dates.length - 1],
+            seconds: estimateSeconds(dates.length),
+            intervalMs: PACKET_INTERVAL_MS
+        });
+        const out = await runOpen({
+            loc, ids: [key], dates, enableRenew: false,
+            onEvent: ev => stream.send(ev),
+            shouldStop: () => stream.closed
+        });
+        stream.send({ type: 'done', ok: out.packets.ok > 0, result: out });
+    } catch (e) {
+        console.error("   [生成器] 开单失败：" + e.message);
+        stream.send({ type: 'error', msg: e.message });
+    } finally {
+        stream.end();
     }
 });
 

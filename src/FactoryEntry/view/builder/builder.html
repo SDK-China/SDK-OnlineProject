@@ -254,6 +254,14 @@
             </div>
             <button class="btn-save" id="saveBtn">💾 保存到数据库</button>
             <div class="save-msg" id="saveMsg"></div>
+
+            <!-- 开单进度：逐张提交，实时回报 -->
+            <div class="save-run" id="saveRun" style="display:none">
+                <div class="sr-top"><span id="srTitle">正在逐张提交</span><span><b id="srDone">0</b> / <span id="srTotal">0</span> 张</span></div>
+                <div class="sr-bar"><i id="srBar"></i></div>
+                <div class="sr-eta" id="srEta"></div>
+                <div class="sr-log" id="srLog"></div>
+            </div>
         </div>
     </div>
 
@@ -366,6 +374,20 @@
     .btn-save.danger:hover { background: #b91c1c !important; }
     .save-msg { margin-top: 10px; font-size: .8rem; line-height: 1.7; white-space: pre-wrap; }
     .save-msg.ok { color: #059669; }
+
+    /* 逐张发包的进度 */
+    .save-run { margin-top: 12px; border: 1px solid #e5e7eb; border-radius: 10px; padding: 11px 12px; background: #fbfcfe; }
+    .sr-top { display: flex; justify-content: space-between; align-items: baseline; font-size: .75rem; color: #374151; margin-bottom: 8px; }
+    .sr-top b { color: #2563eb; font-size: .95rem; }
+    .sr-bar { height: 6px; border-radius: 999px; background: #eef2f7; overflow: hidden; }
+    .sr-bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #3b82f6, #60a5fa); transition: width .3s ease-out; }
+    .sr-eta { font-size: .72rem; color: #6b7280; margin-top: 7px; }
+    .sr-log { margin-top: 9px; max-height: 190px; overflow: auto; border-top: 1px dashed #e7e9ee; padding-top: 7px; }
+    .sr-line { font-size: .75rem; line-height: 1.7; color: #374151; word-break: break-all; }
+    .sr-line.ok { color: #065f46; }
+    .sr-line.bad { color: #991b1b; }
+    .sr-why { display: block; font-size: .72rem; color: #b91c1c; margin-left: 1.1em; }
+    @media (prefers-reduced-motion: reduce) { .sr-bar i { transition: none; } }
     .save-msg.err { color: #dc2626; }
     .save-msg.warn { color: #b45309; }
 
@@ -1136,7 +1158,119 @@ function switchPane(btn) {
         }
     }
 
-    // 第三步：真正写库
+    function esc2(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+    }
+
+    function fmtDur(sec) {
+        sec = Math.max(0, Math.round(sec || 0));
+        if (sec < 60) return sec + " 秒";
+        var m = Math.floor(sec / 60), s = sec % 60;
+        return m + " 分" + (s ? s + " 秒" : "");
+    }
+
+    // 开单：单独一条流，逐张提交 + 实时进度（与配置管理、自动续期同一套节奏）
+    function openRange(f, pwd, key) {
+        var box = el("saveRun");
+        var bar = el("srBar"), doneEl = el("srDone"), totalEl = el("srTotal"), eta = el("srEta"), log = el("srLog");
+        if (box) box.style.display = "";
+        if (log) log.innerHTML = "";
+        if (doneEl) doneEl.textContent = "0";
+        if (bar) bar.style.width = "0%";
+        if (eta) eta.textContent = "正在提交…";
+        if (box) box.scrollIntoView({ block: "nearest" });
+
+        var run = { total: 0, done: 0, fail: 0, t0: Date.now() };
+
+        function line(cls, html) {
+            if (!log) return;
+            var d = document.createElement("div");
+            d.className = "sr-line " + cls;
+            d.innerHTML = html;
+            log.appendChild(d);
+            log.scrollTop = log.scrollHeight;
+        }
+
+        return fetch("/FactoryEntry/Builder/open-range", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pwd: pwd, loc: f.loc, key: key, from: f.from, to: f.to })
+        }).then(function (r) {
+            if (!r.ok) {
+                return r.json().catch(function () { return null; }).then(function (j) {
+                    throw new Error((j && j.msg) || ("请求失败 HTTP " + r.status));
+                });
+            }
+            var reader = r.body.getReader(), dec = new TextDecoder(), buf = "", doneEv = null, errMsg = "";
+
+            function handle(ev) {
+                if (ev.type === "start") {
+                    run.total = ev.total;
+                    if (totalEl) totalEl.textContent = ev.total;
+                    if (eta) eta.textContent = "每张间隔 " + Math.round((ev.intervalMs || 5000) / 1000)
+                        + " 秒，预计约 " + fmtDur(ev.seconds);
+                } else if (ev.type === "sending") {
+                    if (eta) eta.textContent = "正在提交 " + ev.i + "/" + run.total + "：" + ev.date;
+                } else if (ev.type === "packet") {
+                    run.done++;
+                    if (!ev.success) run.fail++;
+                    if (doneEl) doneEl.textContent = run.done;
+                    if (bar) bar.style.width = Math.round(run.done / run.total * 100) + "%";
+                    var per = (Date.now() - run.t0) / run.done;
+                    if (eta) eta.textContent = (run.fail ? ("❌ " + run.fail + " 张失败 · ") : "")
+                        + "还剩 " + fmtDur(per * (run.total - run.done) / 1000);
+                    line(ev.success ? "ok" : "bad",
+                        (ev.success ? "✅ " : "❌ ") + esc2(ev.date) + " · " + ev.count + " 人"
+                        + (ev.success ? "" : "<span class='sr-why'>" + esc2(ev.msg || "提交失败") + "</span>"));
+                } else if (ev.type === "done") {
+                    doneEv = ev;
+                } else if (ev.type === "error") {
+                    errMsg = ev.msg || "服务端出错";
+                }
+            }
+
+            function pump() {
+                return reader.read().then(function (res) {
+                    if (res.done) {
+                        if (errMsg) throw new Error(errMsg);
+                        if (!doneEv) throw new Error("连接中断：只收到部分结果（已发出的单不会撤回）");
+                        return doneEv;
+                    }
+                    buf += dec.decode(res.value, { stream: true });
+                    var nl;
+                    while ((nl = buf.indexOf("\n")) >= 0) {
+                        var ln = buf.slice(0, nl).trim();
+                        buf = buf.slice(nl + 1);
+                        if (!ln) continue;
+                        var ev;
+                        try { ev = JSON.parse(ln); } catch (e) { continue; }
+                        handle(ev);
+                    }
+                    return pump();
+                });
+            }
+            return pump();
+        }).then(function (doneEv) {
+            var r = (doneEv && doneEv.result) || {};
+            var okN = (r.packets && r.packets.ok) || 0;
+            var all = (r.packets && r.packets.total) || 0;
+            var titleEl = el("srTitle");
+            if (titleEl) titleEl.textContent = "提交完成";
+            if (eta) eta.textContent = "完成：" + okN + "/" + all + " 张成功";
+            line(okN === all ? "ok" : "bad", "<b>合计 " + okN + "/" + all + " 张</b>");
+            msg("开单结果：" + okN + "/" + all + " 张成功" + (okN < all ? "，失败原因见下方列表" : ""), okN === all ? "ok" : "err");
+        }).catch(function (e) {
+            var titleEl2 = el("srTitle");
+            if (titleEl2) titleEl2.textContent = "已停止";
+            if (eta) eta.textContent = "已停止";
+            line("bad", "❌ " + esc2(e.message || "开单失败"));
+            msg("❌ 开单失败：" + (e.message || "未知错误"), "err");
+        });
+    }
+
+    // 第三步：真正写库（保存成功后，如果勾了开单，再走流式开单）
     function doSave() {
         var f = readForm();
         if (!f) return;
@@ -1146,6 +1280,8 @@ function switchPane(btn) {
         var btn = el("saveBtn");
         btn.disabled = true; btn.textContent = "保存中…";
         msg("正在保存…", "");
+        var runBox = el("saveRun");
+        if (runBox) runBox.style.display = "none";
 
         fetch("/FactoryEntry/Builder/save", {
             method: "POST",
@@ -1154,7 +1290,6 @@ function switchPane(btn) {
                 loc: f.loc, pwd: pwd, payload: f.payload,
                 receptionistId: f.recId,
                 enable: f.enable,
-                openRange: f.open ? { from: f.from, to: f.to } : null,
                 allowOverwrite: true   // 前面已要求手输「覆盖」才走到这里
             })
         }).then(function (r) { return r.json(); }).then(function (j) {
@@ -1163,15 +1298,13 @@ function switchPane(btn) {
             if (j.receptionist.created) out += "（接待人已新建入库）";
             out += "\n自动续期：" + (j.renewEnabled ? "已加入（到期会自动出单）" : "未加入");
             out += "\n访客通：" + (j.vqEnabled ? "已开启" : "未开启");
-            var o = j.open || {};
-            if (o.submitted) {
-                out += "\n开单（" + o.from + " ~ " + o.to + "）：" + o.okDays + "/" + o.totalDays + " 张成功";
-                var bad = (o.dates || []).filter(function (d) { return !d.success; });
-                if (bad.length) out += "\n" + bad.map(function (d) { return "❌ " + d.date + " " + (d.msg || "失败"); }).join("\n");
-            }
-            msg(out, (o.submitted && o.okDays < o.totalDays) ? "err" : "ok");
+            if (f.open) out += "\n下面开始逐张提交开单，别关页面。";
+            msg(out, "ok");
             state = 0;
             resetBtn("💾 保存到数据库", "");
+
+            if (!f.open) return null;
+            return openRange(f, pwd, j.key);
         }).catch(function (e) {
             msg("❌ " + e.message, "err");
             state = 0;

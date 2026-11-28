@@ -12,7 +12,12 @@ const { LOC_CONFIGS } = require('../config/FactoryEntryReport');
 const configStore = require('../service/ConfigStore');
 const feSvc = require('../service/FactoryEntryReport');
 // 日期区间的解析/校验（开单三个入口共用一份，见 service/OpenRange）
-const { todayStartTs, dateToStartTs, tsToDate, buildDateRange, RANGE_MAX_PACKETS } = require('../service/OpenRange');
+const {
+    dateToStartTs, buildDateRange, tsToDate,
+    PACKET_INTERVAL_MS, MAX_PACKETS_PER_RUN, estimateSeconds
+} = require('../service/OpenRange');
+const { openNdjson } = require('../service/ProgressStream');
+const { runOpen, planOf, nameOf } = require('../service/OpenRunner');
 const { decode, getBeijingDayId, delay } = require('../../../lib/utils');
 
 const redis = new Redis({
@@ -31,25 +36,6 @@ const requirePwd = (req, res, next) => {
 };
 
 // 日期解析 / 区间展开 / 越界校验 → service/OpenRange（三个开单入口共用）
-
-// 取某人用于生成单的接待人配置
-const resolveConf = (loc, idBase64) => {
-    const cfg = LOC_CONFIGS[loc];
-    if (!cfg) return null;
-    const confs = feSvc.normalizeCustomReceptionists((cfg.customReceptionists || {})[idBase64]);
-    if (!confs.length) return null;
-    const raw = confs[0];
-    const info = (cfg.receptionists || {})[raw.receptionistId] || {};
-    return Object.assign({}, raw, {
-        receptionistName: info.receptionistName || "",
-        receptionDepartment: info.receptionDepartment,
-        receptionistPhone: info.receptionistPhone,
-        visitReason: info.visitReason,
-        renewThreshold: info.renewThreshold,
-        renewDays: info.renewDays,
-        keepNormal: false
-    });
-};
 
 const pickField = (fields, matcher) => {
     const f = (fields || []).find(x => matcher(String(x.label || '')));
@@ -185,118 +171,8 @@ router.get('/api/overview', async (req, res) => {
     }
 });
 
-// ==========================================
-// 开单：按接待人分组，逐天提交
-// ------------------------------------------------------------
-// 分组口径与自动续期 calculatePlan 完全一致：[一个接待人] 一组
-//   → 同一接待人的几个人拼在同一张单里；不同接待人分开开单
-// 日期是一段区间：选了 9/1~9/7 就是每天一张，代表这 7 天都有人进厂
-// ==========================================
-const groupByReceptionist = (loc, ids) => {
-    const cfg = LOC_CONFIGS[loc];
-    const groups = new Map();
-    for (const idBase64 of ids) {
-        const conf = resolveConf(loc, idBase64);
-        const recId = (conf && conf.receptionistId) ? conf.receptionistId : '__NORMAL__';
-        if (!groups.has(recId)) {
-            const info = (cfg.receptionists || {})[recId] || {};
-            groups.set(recId, {
-                recId,
-                recName: conf ? (conf.receptionistName || recId) : (info.receptionistName || '常规大部队'),
-                conf,
-                ids: []
-            });
-        }
-        groups.get(recId).ids.push(idBase64);
-    }
-    return [...groups.values()];
-};
-
-const nameOfPerson = (loc, idBase64) => {
-    const f = ((LOC_CONFIGS[loc] || {}).personDb || {})[idBase64] || [];
-    const nf = f.find(x => x.label === '姓名');
-    return nf && nf.fieldData ? String(nf.fieldData.value) : idBase64;
-};
-
-// 真正开单。dates = ['YYYY-MM-DD', ...]
-//   opts.enableRenew === true → 开成的人同时写进「自动续期」名单
-//   ⛔ 无论勾不勾续期，开成的人都默认进「访客通」名单：
-//      刚开出来的单本来就该能在访客通上查到，这是同一个动作的两面。
-const openOrdersFor = async (loc, ids, dates, opts = {}) => {
-    const cfg = LOC_CONFIGS[loc];
-    const enableRenew = opts.enableRenew === true;
-
-    // ⛔ 这里必须 force：分组依据是"这个人由谁接"，报文的接待人字段也来自它。
-    //    用 15 秒的缓存，可能拿别的实例刚改过的旧绑定，把单开成别人的单。
-    await hydrateNow(true);
-
-    const groups = groupByReceptionist(loc, ids);
-    const results = [];
-    let packetOk = 0, packetFail = 0;
-
-    for (const g of groups) {
-        const names = g.ids.map(id => nameOfPerson(loc, id));
-        const one = {
-            recId: g.recId, recName: g.recName, count: g.ids.length, names,
-            // ⚠️ 必须把 ids 带上：后面"哪些人开成了"就是靠这个数组算的。
-            //    曾经漏掉它 → flatMap 拿到 undefined → 名单一条都没写，
-            //    界面上却显示"开单成功"，属于最坏的那种假成功。
-            ids: g.ids.slice(),
-            days: [], okDays: 0, totalDays: dates.length, success: false, msg: ''
-        };
-        for (const date of dates) {
-            const ts = dateToStartTs(date);
-            try {
-                const { fullPostBody } = cfg.buildPayload(g.ids, ts, cfg, g.conf);
-                const r = await feSvc.submitApplication({
-                    targetDate: date,
-                    people: names.join('、'),
-                    encodedBody: fullPostBody
-                }, cfg);
-                const ok = !!(r && r.success !== false);
-                one.days.push({ date, success: ok, msg: ok ? '' : ((r && r.msg) || '提交被拒绝') });
-                if (ok) { one.okDays++; packetOk++; } else { packetFail++; }
-            } catch (e) {
-                one.days.push({ date, success: false, msg: e.message });
-                packetFail++;
-            }
-        }
-        one.success = one.okDays > 0;
-        if (!one.success) {
-            one.msg = (one.days.find(d => !d.success) || {}).msg || '提交失败';
-        } else if (one.okDays < one.totalDays) {
-            one.msg = one.days.filter(d => !d.success).map(d => d.date).join('、') + ' 没开成';
-        }
-        results.push(one);
-        console.log("   [配置管理] 开单 " + loc + " / " + g.recName + " / " + names.join('、')
-            + " → " + dates[0] + (dates.length > 1 ? ('~' + dates[dates.length - 1]) : '')
-            + " 成功 " + one.okDays + "/" + one.totalDays + " 天");
-    }
-
-    // 开成的人：默认开访客通；勾了续期才写续期名单
-    const openedIds = [...new Set(results.filter(g => g.success).flatMap(g => g.ids))];
-    let vqCount = 0, renewCount = 0;
-    if (openedIds.length) {
-        try { vqCount = (await configStore.addPeopleToVq(loc, openedIds)).length; }
-        catch (e) { console.warn("   [配置管理] 写访客通名单失败：" + e.message); }
-        if (enableRenew) {
-            try { renewCount = (await configStore.addPeopleToRenew(loc, openedIds)).length; }
-            catch (e) { console.warn("   [配置管理] 写续期名单失败：" + e.message); }
-        }
-    }
-
-    await hydrateNow(true);
-    const successCount = results.filter(r => r.success).length;
-    return {
-        groups: results,
-        successCount,
-        failCount: results.length - successCount,
-        packets: { total: packetOk + packetFail, ok: packetOk, fail: packetFail },
-        vqCount,
-        renewCount,
-        renewEnabled: enableRenew
-    };
-};
+// 开单的执行器在 service/OpenRunner.js（分组 + 节奏 + 名单写入只有一份实现）
+// 这里只负责：校验入参、开流、把每一步推给前端
 
 // ---------- 开关 ----------
 // kind=query → 访客通查询名单（FeVq），只改名单，永不发包
@@ -315,15 +191,15 @@ router.post('/api/toggle', express.json(), requirePwd, async (req, res) => {
         if (kind !== 'query' && kind !== 'renew') return res.status(400).json({ ok: false, msg: 'kind 只能是 query 或 renew' });
 
         // ===== 开启自动续期：必须先开一单，开不成就不让开 =====
-        // 单选一天；开成后：这个人同时进访客通 + 自动续期名单
         if (kind === 'renew' && enabled) {
             let dates;
             try { dates = buildDateRange(req.body && req.body.openDate, req.body && req.body.openDate); }
             catch (e) { return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message }); }
 
-            const out = await openOrdersFor(loc, [idBase64], dates, { enableRenew: true });
+            const out = await runOpen({ loc, ids: [idBase64], dates, enableRenew: true });
             if (!out.successCount) {
-                return res.json({ ok: false, code: 'OPEN_FAILED', msg: '开单失败，未开启自动续期：' + (out.groups[0] && out.groups[0].msg) });
+                const g = out.groups[0] || {};
+                return res.json({ ok: false, code: 'OPEN_FAILED', msg: '开单失败，未开启自动续期：' + (g.msg || '提交失败') });
             }
             return res.json({
                 ok: true, loc, idBase64, kind, enabled: true,
@@ -346,59 +222,9 @@ router.post('/api/toggle', express.json(), requirePwd, async (req, res) => {
     }
 });
 
-// ---------- 预估：这次开单会生成几张单（只算不发，弹层里实时显示） ----------
+// ---------- 预估：这次开单会生成几张单、要发多久（只算不发） ----------
 // 前端不做分组推算 —— 分组规则只有后端一份，界面上的数字必须等于真正会发出去的单数
 router.post('/api/renew/plan', express.json(), requirePwd, async (req, res) => {
-    try {
-        const loc = String((req.body && req.body.loc) || '');
-        const raw = Array.isArray(req.body && req.body.idBase64s) ? req.body.idBase64s : [];
-        const ids = [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
-
-        if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
-        if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开单的人' });
-        if (ids.length > 60) return res.status(400).json({ ok: false, msg: '一次最多 60 人' });
-        const missing = ids.filter(id => !LOC_CONFIGS[loc].personDb[id]);
-        if (missing.length) return res.status(400).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
-
-        let dates;
-        try {
-            dates = buildDateRange(
-                (req.body && (req.body.from || req.body.openDate)),
-                (req.body && req.body.to) || (req.body && (req.body.from || req.body.openDate))
-            );
-        } catch (e) { return res.status(400).json({ ok: false, msg: e.message }); }
-
-        await hydrateNow(false);
-        const groups = groupByReceptionist(loc, ids);
-        const packets = groups.length * dates.length;
-        if (packets > RANGE_MAX_PACKETS) {
-            return res.status(400).json({
-                ok: false,
-                code: 'TOO_MANY_PACKETS',
-                msg: '这次要开 ' + packets + ' 张单（' + groups.length + ' 组 × ' + dates.length + ' 天），超过一次最多 ' + RANGE_MAX_PACKETS + ' 张，请缩小日期范围或分几次'
-            });
-        }
-
-        res.json({
-            ok: true, loc,
-            from: dates[0], to: dates[dates.length - 1], days: dates.length,
-            people: ids.length,
-            groups: groups.map(g => ({ recId: g.recId, recName: g.recName, count: g.ids.length, names: g.ids.map(id => nameOfPerson(loc, id)) })),
-            packets
-        });
-    } catch (e) {
-        console.error("   [配置管理] 预估失败：" + e.message);
-        res.status(500).json({ ok: false, msg: e.message });
-    }
-});
-
-// ---------- 批量：选一段日期开单，可选同时开启自动续期 ----------
-// 入参：{ pwd, loc, idBase64s: [...], from, to, enableRenew }
-//   兼容老入参 openDate（= 只开那一天）
-// 规则：
-//   · 开成的人一律进「访客通」名单
-//   · enableRenew=true 时，开成的人才进「自动续期」名单
-router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => {
     try {
         const body = req.body || {};
         const loc = String(body.loc || '');
@@ -409,51 +235,119 @@ router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => 
         if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开单的人' });
         if (ids.length > 60) return res.status(400).json({ ok: false, msg: '一次最多 60 人' });
         const missing = ids.filter(id => !LOC_CONFIGS[loc].personDb[id]);
-        if (missing.length) return res.status(404).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
+        if (missing.length) return res.status(400).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
 
         let dates;
         try {
             dates = buildDateRange(body.from || body.openDate, body.to || body.from || body.openDate);
-        } catch (e) {
-            return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message });
-        }
+        } catch (e) { return res.status(400).json({ ok: false, msg: e.message }); }
 
         await hydrateNow(false);
-        const groupCount = groupByReceptionist(loc, ids).length;
-        const packets = groupCount * dates.length;
-        if (packets > RANGE_MAX_PACKETS) {
+        const plan = planOf(loc, ids, dates);
+
+        if (plan.total > MAX_PACKETS_PER_RUN) {
+            const maxDays = Math.max(1, Math.floor(MAX_PACKETS_PER_RUN / plan.groups.length));
             return res.status(400).json({
                 ok: false,
                 code: 'TOO_MANY_PACKETS',
-                msg: '这次要开 ' + packets + ' 张单（' + groupCount + ' 组 × ' + dates.length + ' 天），超过一次最多 ' + RANGE_MAX_PACKETS + ' 张，请缩小日期范围或分几次'
+                msg: '这次要开 ' + plan.total + ' 张单（' + plan.groups.length + ' 组 × ' + dates.length + ' 天）。'
+                    + '每张之间隔 ' + (PACKET_INTERVAL_MS / 1000) + ' 秒（和自动续期一样），单次最多 ' + MAX_PACKETS_PER_RUN + ' 张。'
+                    + '请缩短区间：' + plan.groups.length + ' 组时一次最多 ' + maxDays + ' 天。',
+                maxPackets: MAX_PACKETS_PER_RUN,
+                suggestedDays: maxDays
             });
         }
 
-        const enableRenew = body.enableRenew === true;
-        const out = await openOrdersFor(loc, ids, dates, { enableRenew });
-        const allFail = out.successCount === 0;
-
         res.json({
-            ok: !allFail,
-            loc,
-            from: dates[0],
-            to: dates[dates.length - 1],
-            days: dates.length,
-            enableRenew,
-            total: ids.length,
-            successCount: out.successCount,
-            failCount: out.failCount,
-            packets: out.packets,
-            vqCount: out.vqCount,
-            renewCount: out.renewCount,
-            groups: out.groups,
-            msg: allFail
-                ? '全部开单失败，没有开启任何人'
-                : (out.failCount ? '部分成功' : '全部成功')
+            ok: true, loc,
+            from: dates[0], to: dates[dates.length - 1], days: dates.length,
+            people: ids.length,
+            groups: plan.groups,
+            packets: plan.total,
+            seconds: estimateSeconds(plan.total),
+            intervalMs: PACKET_INTERVAL_MS,
+            maxPackets: MAX_PACKETS_PER_RUN
         });
     } catch (e) {
-        console.error("   [配置管理] 批量开单失败：" + e.message);
+        console.error("   [配置管理] 预估失败：" + e.message);
         res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+// ---------- 批量：选一段日期开单，边发边推（NDJSON 流） ----------
+// 入参：{ pwd, loc, idBase64s: [...], from, to, enableRenew }
+// 返回：一行一个 JSON 事件
+//   {type:'start',  total, days, groups, seconds, ...}
+//   {type:'plan',   total, groups, days}
+//   {type:'sending',i, total, date, recName, count, names}
+//   {type:'packet', i, total, date, recName, success, msg, formInstId}
+//   {type:'done',   ok, result:{groups, packets, vqCount, renewCount, ...}}
+//   {type:'error',  msg}
+// 节奏：每张之间 PACKET_INTERVAL_MS（默认 5 秒，与自动续期一致）。
+// 客户端断开 → shouldStop() 为真 → 不再发后面的单（已经发出去的不撤回）。
+router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => {
+    const body = req.body || {};
+    const loc = String(body.loc || '');
+    const raw = Array.isArray(body.idBase64s) ? body.idBase64s : [];
+    const ids = [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
+
+    // ⛔ 这些都是"开流之前"的错误，必须按普通 JSON 返回，否则前端拿到的是半截流
+    if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
+    if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开单的人' });
+    if (ids.length > 60) return res.status(400).json({ ok: false, msg: '一次最多 60 人' });
+    const missing = ids.filter(id => !LOC_CONFIGS[loc].personDb[id]);
+    if (missing.length) return res.status(404).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
+
+    let dates;
+    try {
+        dates = buildDateRange(body.from || body.openDate, body.to || body.from || body.openDate);
+    } catch (e) {
+        return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message });
+    }
+
+    await hydrateNow(false);
+    const plan = planOf(loc, ids, dates);
+    if (plan.total > MAX_PACKETS_PER_RUN) {
+        const maxDays = Math.max(1, Math.floor(MAX_PACKETS_PER_RUN / plan.groups.length));
+        return res.status(400).json({
+            ok: false,
+            code: 'TOO_MANY_PACKETS',
+            msg: '这次要开 ' + plan.total + ' 张单（' + plan.groups.length + ' 组 × ' + dates.length + ' 天）。'
+                + '每张之间隔 ' + (PACKET_INTERVAL_MS / 1000) + ' 秒，单次最多 ' + MAX_PACKETS_PER_RUN + ' 张。'
+                + '请缩短区间：' + plan.groups.length + ' 组时一次最多 ' + maxDays + ' 天。'
+        });
+    }
+
+    // ---- 校验全部通过，开始推流 ----
+    const stream = openNdjson(res);
+    const enableRenew = body.enableRenew === true;
+
+    try {
+        stream.send({
+            type: 'start',
+            total: plan.total,
+            days: dates.length,
+            from: dates[0], to: dates[dates.length - 1],
+            groups: plan.groups,
+            seconds: estimateSeconds(plan.total),
+            intervalMs: PACKET_INTERVAL_MS,
+            enableRenew
+        });
+
+        const out = await runOpen({
+            loc, ids, dates, enableRenew,
+            onEvent: ev => stream.send(ev),
+            shouldStop: () => stream.closed
+        });
+
+        stream.send({ type: 'done', ok: out.successCount > 0, result: out });
+        console.log("   [配置管理] 开单流结束 " + loc + "：成功 " + out.packets.ok + " / " + out.packets.total + " 张"
+            + (out.stopped ? '（中途停止）' : ''));
+    } catch (e) {
+        console.error("   [配置管理] 批量开单失败：" + e.message);
+        stream.send({ type: 'error', msg: e.message });
+    } finally {
+        stream.end();
     }
 });
 
@@ -832,7 +726,7 @@ router.post('/api/vq/audit', express.json(), requirePwd, async (req, res) => {
             for (const g of got) {
                 const base = {
                     idBase64: g.idBase64,
-                    name: nameOfPerson(loc, g.idBase64),
+                    name: nameOf(loc, g.idBase64),
                     renewEnabled: renewSet.has(g.idBase64)
                 };
                 if (!g.r || !g.r.success) {

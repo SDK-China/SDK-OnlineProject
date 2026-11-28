@@ -59,7 +59,29 @@ const buildDateRange = (from, to) => {
     return out;
 };
 
+// ==========================================
+// 发包节奏（与「报备调试 / 自动续期」保持一致）
+// ------------------------------------------------------------
+// 自动续期那边是每包之间 await delay(5000)：宜搭对连续提交很敏感，
+// 挤在一起容易被判重或直接拒绝，所以这里用同一套间隔。
+// FE_PACKET_INTERVAL_MS 只给本地联调/测试用（生产别动，默认 5000）。
+// ==========================================
+const PACKET_INTERVAL_MS = (() => {
+    const raw = parseInt(process.env.FE_PACKET_INTERVAL_MS, 10);
+    return Number.isFinite(raw) && raw >= 0 ? raw : 5000;
+})();
+
+// 一次最多发几张：Vercel 单请求上限 300 秒，
+// (N-1)×间隔 + N×往返 必须留出收尾余量。
+// 40 张 ≈ 195 秒 + 约 36 秒往返 ≈ 4 分钟内。
+const MAX_PACKETS_PER_RUN = 40;
+const AVG_RTT_MS = 900;
+
+// 预计耗时（秒），给界面显示"还要多久"
+const estimateSeconds = (n) => (n <= 0 ? 0 : Math.round(((n - 1) * PACKET_INTERVAL_MS + n * AVG_RTT_MS) / 1000));
+
 module.exports = {
     todayStartTs, dateToStartTs, tsToDate, buildDateRange,
-    OPEN_MAX_DAYS, RANGE_MAX_DAYS, RANGE_MAX_PACKETS
+    OPEN_MAX_DAYS, RANGE_MAX_DAYS, RANGE_MAX_PACKETS,
+    PACKET_INTERVAL_MS, MAX_PACKETS_PER_RUN, estimateSeconds
 };

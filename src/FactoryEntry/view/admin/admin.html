@@ -703,7 +703,96 @@ function renderRenewResult(j){
     const ok = document.getElementById('renewOk');
     ok.style.display = 'none'; ok.onclick = null;
     const cancel = document.getElementById('renewCancel');
-    if(cancel) cancel.textContent = '关闭';
+    if(cancel){ cancel.textContent = '关闭'; cancel.disabled = false; }
+}
+
+// ---------- 流式读 NDJSON：一行一个事件 ----------
+// 返回最后那条 done 事件；中途收到 error / 连接断掉都会抛错
+async function readNdjson(resp, onEvent){
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder('utf-8');
+    let buf = '', doneEv = null, errMsg = '';
+    while(true){
+        const r = await reader.read();
+        if(r.done) break;
+        buf += dec.decode(r.value, { stream: true });
+        let nl;
+        while((nl = buf.indexOf('\n')) >= 0){
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if(!line) continue;
+            let ev;
+            try { ev = JSON.parse(line); } catch(e){ continue; }
+            if(ev.type === 'done') doneEv = ev;
+            else if(ev.type === 'error') errMsg = ev.msg || '服务端出错';
+            else if(onEvent) onEvent(ev);
+        }
+    }
+    if(errMsg) throw new Error(errMsg);
+    if(!doneEv) throw new Error('连接中断：只收到部分结果（已经发出去的单不会撤回）');
+    return doneEv;
+}
+
+function fmtDur(sec){
+    sec = Math.max(0, Math.round(sec));
+    if(sec < 60) return sec + ' 秒';
+    const m = Math.floor(sec / 60), s2 = sec % 60;
+    return m + ' 分' + (s2 ? (s2 + ' 秒') : '');
+}
+
+let RUN = null;
+
+// 开跑前把弹层换成"进度台"
+function showRunBox(ev){
+    RUN = { total: ev.total, done: 0, ok: 0, fail: 0, startedAt: Date.now() };
+    const sec = Math.round((ev.intervalMs || 5000) / 1000);
+    document.getElementById('renewTitle').textContent = '正在逐张提交';
+    document.getElementById('renewBody').innerHTML =
+        '<div class="run-box">'
+        + '<div class="run-head">'
+        +   '<span class="run-title">每张间隔 ' + sec + ' 秒（与自动续期一致）</span>'
+        +   '<span class="run-count"><b id="runDone">0</b><span class="run-sep">/</span><span id="runTotal">' + ev.total + '</span> 张</span>'
+        + '</div>'
+        + '<div class="run-bar"><i id="runBar"></i></div>'
+        + '<div class="run-eta" id="runEta">预计约 ' + fmtDur(ev.seconds || 0) + '</div>'
+        + '<div class="run-log" id="runLog"></div>'
+        + '<div class="run-warn">发包期间别关这个窗口：关掉会立即停止后面的提交（已发出的单不撤回）。</div>'
+        + '</div>';
+    const okBtn = document.getElementById('renewOk');
+    if(okBtn) okBtn.style.display = 'none';
+    const cancel = document.getElementById('renewCancel');
+    if(cancel){ cancel.disabled = true; cancel.textContent = '发包中…'; }
+}
+
+function runLine(cls, html){
+    const box = document.getElementById('runLog');
+    if(!box) return;
+    const d = document.createElement('div');
+    d.className = 'run-line ' + cls;
+    d.innerHTML = html;
+    box.appendChild(d);
+    box.scrollTop = box.scrollHeight;
+}
+
+function onSending(ev){
+    if(!RUN) return;
+    const eta = document.getElementById('runEta');
+    if(eta) eta.textContent = '正在提交 ' + ev.i + '/' + ev.total + '：' + ev.recName + ' · ' + ev.date;
+}
+
+function onPacket(ev){
+    if(!RUN) return;
+    RUN.done++;
+    if(ev.success) RUN.ok++; else RUN.fail++;
+    const d = document.getElementById('runDone'); if(d) d.textContent = RUN.done;
+    const bar = document.getElementById('runBar'); if(bar) bar.style.width = Math.round(RUN.done / RUN.total * 100) + '%';
+    const per = (Date.now() - RUN.startedAt) / RUN.done;
+    const left = Math.max(0, Math.round(per * (RUN.total - RUN.done) / 1000));
+    const eta = document.getElementById('runEta');
+    if(eta) eta.textContent = (RUN.fail ? ('❌ ' + RUN.fail + ' 张失败 · ') : '') + '还剩 ' + fmtDur(left);
+    runLine(ev.success ? 'ok' : 'bad',
+        (ev.success ? '✅' : '❌') + ' <b>' + esc(ev.recName) + '</b> · ' + esc(ev.date) + ' · ' + ev.count + ' 人'
+        + (ev.success ? '' : '<span class="run-why">' + esc(ev.msg || '提交失败') + '</span>'));
 }
 
 async function doRenewEnable(){
@@ -722,10 +811,12 @@ async function doRenewEnable(){
     if(!ctx.plan){ if(err) err.textContent = '还没估算出单数（日期不合法或正在算），稍等一下再点'; return; }
 
     const span = from === to ? from : (from + ' ~ ' + to);
+    const secText = ctx.plan.seconds ? ('预计约 ' + fmtDur(ctx.plan.seconds) + '（每张间隔 ' + Math.round((ctx.plan.intervalMs || 5000) / 1000) + ' 秒）') : '';
     const yes = await askDialog({
         title: '确认提交',
         html: '将为「' + esc(span) + '」提交 <b style="color:#dc2626">' + ctx.plan.packets + '</b> 张真实访客单'
             + '（' + ctx.plan.groups.length + ' 组 × ' + ctx.plan.days + ' 天）。'
+            + (secText ? '<br>' + secText + '，期间界面会逐张显示结果。' : '')
             + (enableRenew
                 ? '<br><br>开成的人会同时加入<b>自动续期</b>名单，之后到期会自动出单。'
                 : '<br><br>开成的人只打开<b>访客通</b>，<b>不会</b>开启自动续期。')
@@ -738,18 +829,26 @@ async function doRenewEnable(){
 
     ctx.busy = true; ok.disabled = true; ok.textContent = '提交中…';
     try{
-        // 这里不能走 api()：全部失败时后端返回 200 + ok:false，明细在 groups 里
         const resp = await fetch('/FactoryEntry/Admin/api/renew/batch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ pwd: ADMIN_PWD, loc: CUR, idBase64s: ctx.ids, from: from, to: to, enableRenew: enableRenew })
         });
-        const j = await resp.json().catch(function(){ return null; });
-        if(!resp.ok) throw new Error((j && j.msg) || ('请求失败 HTTP ' + resp.status));
+        // 校验类错误还没开流，是普通 JSON
+        if(!resp.ok){
+            const j2 = await resp.json().catch(function(){ return null; });
+            throw new Error((j2 && j2.msg) || ('请求失败 HTTP ' + resp.status));
+        }
 
+        const doneEv = await readNdjson(resp, function(ev){
+            if(ev.type === 'start') showRunBox(ev);
+            else if(ev.type === 'sending') onSending(ev);
+            else if(ev.type === 'packet') onPacket(ev);
+        });
+
+        const j = doneEv.result || {};
         resetPick();
         if(ctx.mode === 'renew' && ctx.ids.length === 1 && ctx.el){
-            // 单人：局部更新，不重绘整页
             if(j.successCount > 0){
                 applyToggle(ctx.ids[0], 'renew', true, ctx.el.closest('tr'));
                 applyToggle(ctx.ids[0], 'query', true, ctx.el.closest('tr'));
@@ -758,7 +857,7 @@ async function doRenewEnable(){
                 ctx.el.checked = false;
             }
         } else {
-            await load(true);          // 多人：静默刷新（无骨架屏、保留滚动位置）
+            await load(true);
         }
         renderRenewResult(j);
         tip(j.successCount > 0
@@ -766,6 +865,10 @@ async function doRenewEnable(){
             : '全部开单失败', j.successCount > 0 ? 0 : 1);
     }catch(e){
         if(err) err.textContent = e.message || '开单失败';
+        // 进度台已经替换掉了底部按钮，这里把它恢复回来
+        const c = document.getElementById('renewCancel');
+        if(c) c.disabled = false;
+        if(document.getElementById('runLog')) return;   // 已进入流式阶段，让进度台留在屏幕上
         ok.style.display = ''; ok.disabled = false; ok.textContent = '提交开单';
     }finally{
         if(RENEW_CTX) RENEW_CTX.busy = false;
