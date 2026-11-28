@@ -305,6 +305,7 @@ function renderPeople(){
             : '<span class="pill pill-red">还没人接</span>';
         h+='<tr class="'+(p.queryEnabled?'':'off')+'">'
           +'<td class="nm" data-label="姓名"><input type="checkbox" class="row-pick" data-id="'+esc(p.idBase64)+'"'
+          +' aria-label="选择 '+esc(p.name||'这个人')+'"'
           +(PICKED.has(p.idBase64)?' checked':'')+' onchange="onPickChange()"> '+esc(p.name||'(未命名)')+'</td>'
           +'<td class="mono hide-sm" data-label="证件号">'+esc(maskId(p.idNo))+'</td>'
           +'<td style="max-width:420px" data-label="由谁接">'+chips
@@ -655,6 +656,8 @@ async function deletePerson(idBase64){
     if(!pwd) return;
     try{
         const j = await api('/FactoryEntry/Admin/api/person/delete',{loc:CUR,idBase64,pwd});
+        // 人没了，勾选状态也得跟着清掉，否则批量开单会带着一个不存在的证件号提交
+        PICKED.delete(idBase64); renderBulk();
         tip('已删除「'+j.name+'」');
         await load(true);
     }catch(e){ tip(e.message,1); }

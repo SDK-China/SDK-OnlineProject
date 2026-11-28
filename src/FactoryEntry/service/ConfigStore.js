@@ -5,8 +5,10 @@
 //   1. 数据库是"覆盖层"，不是"唯一源"。库里有就用库，库里没有保留代码里的值
 //      —— 这样即使 Redis 挂了、或者只迁移了一半，系统照常按原样跑
 //   2. 配置类数据一律不设过期时间（绝不能用带 ex 的写法）
-//   3. hydrate 只覆盖 locConfig.receptionists / customReceptionists，
-//      不碰 personDb —— 报文里的字段数组必须保持原样
+//   3. hydrate 只决定"哪几个人 / 哪些接待人在表里"，字段数组本身原样搬运，
+//      报文里的人员字段不会被改写
+//   4. 水合每次都从"代码底稿"重新拼，绝不能在上次水合过的对象上再盖一层
+//      —— 那样"库里删掉的人"会永远留在内存里（删除无效的老 bug）
 // ==========================================
 const { Redis } = require('@upstash/redis');
 require('../../../lib/env');
@@ -37,6 +39,18 @@ const K = {
     // ⚠️ 已废弃：是否续期现在直接用 FeEnabled（自动续期点名）表示
     renew: (loc) => `FeRenew:${loc}`,
     disabled: (loc) => `FeDisabled:${loc}`,
+    // 🌟 删除墓碑：光从库里删不够 —— 代码里写死的人/接待人/绑定删不掉，
+    //    下一次水合又会从代码底稿里复活。删过谁必须单独记一笔。
+    del: {
+        person: (loc) => `FeDelPerson:${loc}`,
+        rec: (loc) => `FeDelRec:${loc}`,
+        bind: (loc) => `FeDelBind:${loc}`
+    },
+    // 🌟 配置版本号：任何写操作都把它改成当前时间。
+    //    线上是 Vercel 多实例，每个实例内存里各有一份 LOC_CONFIGS；
+    //    A 实例删了人，B 实例还得知道"数据变了"才会重新水合，
+    //    否则 B 会拿 15 秒的缓存继续显示被删掉的人（看起来又像没删掉）。
+    stamp: (loc) => `FeStamp:${loc}`,
     meta: 'FeMeta'
 };
 
@@ -52,20 +66,46 @@ const readJson = async (key, fallback) => {
 };
 
 // ⚡ 批量取值：一次 MGET 拿完，避免逐个 key 往返（逐个读 63 人要 37 秒，批量只要 1 秒级）
-const mgetJson = async (keyBuilder, ids) => {
+// strict=true：读失败直接抛错（给 hydrate 用）
+//   —— 水合时"读不到"必须和"库里没有"分开：读不到就整体跳过这次水合，
+//      绝不能让一次网络抖动把内存里的人员清空（报文会缺人）
+const mgetJson = async (keyBuilder, ids, strict) => {
     const out = {};
     if (!Array.isArray(ids) || ids.length === 0) return out;
+    let vals;
     try {
-        const vals = await redis.mget(...ids.map(keyBuilder));
-        for (let i = 0; i < ids.length; i++) {
-            const v = vals[i];
-            if (v === null || v === undefined) continue;
-            try { out[ids[i]] = typeof v === 'string' ? JSON.parse(v) : v; } catch (e) { /* 单条坏了跳过 */ }
-        }
+        vals = await redis.mget(...ids.map(keyBuilder));
     } catch (e) {
+        if (strict) throw e;
         console.warn('   [ConfigStore] 批量读取失败：' + e.message);
+        return out;
+    }
+    for (let i = 0; i < ids.length; i++) {
+        const v = vals[i];
+        if (v === null || v === undefined) continue;
+        try { out[ids[i]] = typeof v === 'string' ? JSON.parse(v) : v; } catch (e) { /* 单条坏了跳过 */ }
     }
     return out;
+};
+
+// 任何写操作之后叫一次：让所有实例知道"这份配置变了"
+const bumpStamp = (loc) => {
+    // 加随机尾巴：同一毫秒里连着改两次，也要能分辨出"变了"
+    const v = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    return redis.set(K.stamp(loc), v).catch(() => 0);
+};
+
+// 读某个集合（删除墓碑）。strict：读失败抛错，不能把"读不到"当成"没删过"
+const loadSet = async (key, strict) => {
+    let arr;
+    try {
+        arr = await redis.smembers(key);
+    } catch (e) {
+        if (strict) throw e;
+        console.warn('   [ConfigStore] 读集合 ' + key + ' 失败：' + e.message);
+        return new Set();
+    }
+    return new Set(Array.isArray(arr) ? arr : []);
 };
 
 // 直接读单个人（不再全量水合）
@@ -87,26 +127,26 @@ const findReceptionist = async (id) => {
 };
 
 // 读某厂区的全部接待人（工号 → 配置）
-const loadReceptionists = async (loc) => {
-    const ids = await redis.smembers(K.recIndex(loc)).catch(() => []);
-    return mgetJson((id) => K.rec(loc, id), Array.isArray(ids) ? ids : []);
+const loadReceptionists = async (loc, strict) => {
+    const ids = strict ? await redis.smembers(K.recIndex(loc)) : await redis.smembers(K.recIndex(loc)).catch(() => []);
+    return mgetJson((id) => K.rec(loc, id), Array.isArray(ids) ? ids : [], strict);
 };
 
 // 读某厂区的全部人员绑定（base64 证件号 → 绑定配置）
-const loadBindings = async (loc) => {
-    const ids = await redis.smembers(K.bindIndex(loc)).catch(() => []);
-    return mgetJson((id) => K.bind(loc, id), Array.isArray(ids) ? ids : []);
+const loadBindings = async (loc, strict) => {
+    const ids = strict ? await redis.smembers(K.bindIndex(loc)) : await redis.smembers(K.bindIndex(loc)).catch(() => []);
+    return mgetJson((id) => K.bind(loc, id), Array.isArray(ids) ? ids : [], strict);
 };
 
 // 读某厂区的全部人员字段数组（base64 证件号 → 原始字段数组）
 // 这是报文里"人员信息"表格的数据源，必须与代码里的一模一样
-const loadPersons = async (loc) => {
-    const ids = await redis.smembers(K.personIndex(loc)).catch(() => []);
-    const map = await mgetJson((id) => K.person(loc, id), Array.isArray(ids) ? ids : []);
+const loadPersons = async (loc, strict) => {
+    const ids = strict ? await redis.smembers(K.personIndex(loc)) : await redis.smembers(K.personIndex(loc)).catch(() => []);
+    const map = await mgetJson((id) => K.person(loc, id), Array.isArray(ids) ? ids : [], strict);
 
     // ⛔ 顺序不能丢：报文里"人员信息"表格的顺序 = personDb 的键顺序。
     //    smembers 返回无序，必须按 FePersonOrder 重排，否则报文会变。
-    const raw = await redis.get(K.personOrder(loc)).catch(() => null);
+    const raw = strict ? await redis.get(K.personOrder(loc)) : await redis.get(K.personOrder(loc)).catch(() => null);
     let order = [];
     if (Array.isArray(raw)) {
         order = raw;
@@ -135,6 +175,8 @@ const savePerson = async (loc, id, fields) => {
     const existed = await redis.sismember(K.personIndex(loc), id).catch(() => 0);
     await redis.set(K.person(loc, id), JSON.stringify(fields));   // 不设 ex
     await redis.sadd(K.personIndex(loc), id);
+    // 重新录进来的人，要把他从"删过"的名单里放出来，否则永远不显示
+    await redis.srem(K.del.person(loc), id).catch(() => 0);
 
     // 新增人员时追加到顺序表末尾，保证报文里的人员顺序稳定
     if (!existed) {
@@ -150,9 +192,10 @@ const savePerson = async (loc, id, fields) => {
             await redis.set(K.personOrder(loc), JSON.stringify(order));
         }
     }
+    await bumpStamp(loc);
 };
 
-// 彻底删除一个人（人员字段 + 绑定 + 开关状态 + 索引）
+// 彻底删除一个人（人员字段 + 绑定 + 开关状态 + 索引 + 所有名单）
 const removePerson = async (loc, idBase64) => {
     await redis.del(K.person(loc, idBase64));
     await redis.del(K.bind(loc, idBase64));
@@ -160,11 +203,22 @@ const removePerson = async (loc, idBase64) => {
     await redis.srem(K.bindIndex(loc), idBase64);
     await redis.srem(K.enabled(loc), idBase64);
     await redis.srem(K.disabled(loc), idBase64);
+    // 访客通查询名单 / 自动续期名单也要摘掉，否则人删了名单里还挂着
+    await redis.srem(K.vq(loc), idBase64);
+    await redis.srem(K.renew(loc), idBase64);
+    // 🌟 记墓碑：这个人是被"删掉"的，不是"没配过" —— 水合时不许从代码底稿复活
+    await redis.sadd(K.del.person(loc), idBase64);
     // 从「是否查询」顺序表里移除，否则顺序表会留下已删的人
     {
         const qOrder = await readOrder(K.queryOrder(loc));
         const qNext = qOrder.filter(x => x !== idBase64);
         if (qNext.length !== qOrder.length) await redis.set(K.queryOrder(loc), JSON.stringify(qNext));
+    }
+    // 访客通查询顺序表同理
+    {
+        const vOrder = await readOrder(K.vqOrder(loc));
+        const vNext = vOrder.filter(x => x !== idBase64);
+        if (vNext.length !== vOrder.length) await redis.set(K.vqOrder(loc), JSON.stringify(vNext));
     }
     // 从顺序表里移除
     const raw = await redis.get(K.personOrder(loc)).catch(() => null);
@@ -176,12 +230,14 @@ const removePerson = async (loc, idBase64) => {
     }
     const next = order.filter(x => x !== idBase64);
     if (next.length !== order.length) await redis.set(K.personOrder(loc), JSON.stringify(next));
+    await bumpStamp(loc);
 };
 
 // 显式保存人员顺序（迁移时用）
 const savePersonOrder = async (loc, ids) => {
     const arr = Array.isArray(ids) ? ids : [];
     await redis.set(K.personOrder(loc), JSON.stringify(arr));
+    await bumpStamp(loc);
 };
 
 // 读某厂区「查询已开启」的人（Set，仅用于集合判断；要顺序请用 loadQueryList）
@@ -243,6 +299,7 @@ const setPersonEnabled = async (loc, idBase64, on) => {
     }
     // 旧的停用集合不再参与判断，顺手清掉这一条，避免残留误导
     await redis.srem(K.disabled(loc), idBase64);
+    await bumpStamp(loc);
 };
 
 // 迁移/批量设置：把某厂区「是否查询」的名单整体写成指定内容（保序）
@@ -253,6 +310,7 @@ const saveQueryList = async (loc, ids) => {
     if (uniq.length) await redis.sadd(K.enabled(loc), ...uniq);
     await redis.set(K.queryOrder(loc), JSON.stringify(uniq));
     await redis.del(K.disabled(loc));   // 停用集合废弃，清空
+    await bumpStamp(loc);
     return uniq;
 };
 
@@ -284,6 +342,7 @@ const setPersonVq = async (loc, idBase64, on) => {
         const next = order.filter(x => x !== idBase64);
         if (next.length !== order.length) await redis.set(K.vqOrder(loc), JSON.stringify(next));
     }
+    await bumpStamp(loc);
 };
 
 // 迁移/批量设置：整体写入某厂区访客通名单（保序）
@@ -293,6 +352,7 @@ const saveVqList = async (loc, ids) => {
     await redis.del(K.vq(loc));
     if (uniq.length) await redis.sadd(K.vq(loc), ...uniq);
     await redis.set(K.vqOrder(loc), JSON.stringify(uniq));
+    await bumpStamp(loc);
     return uniq;
 };
 
@@ -320,6 +380,7 @@ const loadRenewOrdered = async (loc) => {
 const setPersonRenew = async (loc, idBase64, on) => {
     if (on) await redis.sadd(K.renew(loc), idBase64);
     else await redis.srem(K.renew(loc), idBase64);
+    await bumpStamp(loc);
 };
 
 // 迁移/批量设置：整体写入某厂区「是否续期」名单
@@ -327,24 +388,91 @@ const saveRenewList = async (loc, ids) => {
     const arr = [...new Set((Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x))];
     await redis.del(K.renew(loc));
     if (arr.length) await redis.sadd(K.renew(loc), ...arr);
+    await bumpStamp(loc);
     return arr;
 };
 
-// 把库里的配置覆盖到内存里的 LOC_CONFIGS
-// 库里什么都没有时，LOC_CONFIGS 保持原样（等价于改动前）
+// ==========================================
+// 水合：代码底稿 + 库里的覆盖层 − 删过的
+// ------------------------------------------------------------
+// ⚠️ 绝对不能写成 Object.assign({}, 上一次水合后的对象, 库里的)。
+//    内存里的 LOC_CONFIGS 就是代码配置对象本身，上一次水合已经把库里的
+//    人写进去了；这时库里删掉某人，再 assign 一次也删不掉他 —— 键还在。
+//    表现就是：提示"已删除"，刷新后人还在（内存里那具壳永远活着）。
+//    所以每次都从"代码底稿"重新拼，删除才会真的生效。
+// ==========================================
+
+// 每个厂区的代码原始底稿（首次水合前拍快照，之后只读）。
+// 用 WeakMap 挂在 loc 对象上：热重载换了新对象自然重新拍，不会拿旧快照。
+const PRISTINE = new WeakMap();
+const deepCopy = (v) => JSON.parse(JSON.stringify(v && typeof v === 'object' ? v : {}));
+const pristineOf = (loc) => {
+    let p = PRISTINE.get(loc);
+    if (!p) {
+        p = {
+            receptionists: deepCopy(loc.receptionists),
+            customReceptionists: deepCopy(loc.customReceptionists),
+            personDb: deepCopy(loc.personDb)
+        };
+        PRISTINE.set(loc, p);
+    }
+    return p;
+};
+
+// 底稿 → 去掉删过的 → 盖上库里的
+// 键顺序与原来的 Object.assign 完全一致：先底稿顺序，库里新增的追加在后面
+// —— 报文里人员表格的顺序就是 personDb 的键顺序，这个顺序一个字都不能变
+const overlay = (base, db, deleted) => {
+    const out = {};
+    for (const id of Object.keys(base)) {
+        if (!deleted.has(id)) out[id] = db[id] || base[id];
+    }
+    for (const id of Object.keys(db)) {
+        if (!deleted.has(id) && !out[id]) out[id] = db[id];
+    }
+    return out;
+};
+
 // 水合结果短时缓存：hydrate 是幂等的（同样的值反复覆盖），
 // 缓存只为省掉 Upstash 每次约 500ms 的往返；写操作请传 { force: true }
-let hydrateCache = { at: 0, result: null };
+let hydrateCache = { at: 0, result: null, stamps: null };
+
+// 读各厂区的配置版本号。读不到就返回 null（按"变了"处理：
+// 宁可多水合一次，也别把旧数据当成新的）
+const readStamps = async (locKeys) => {
+    if (!locKeys.length) return {};
+    try {
+        const vals = await redis.mget(...locKeys.map(K.stamp));
+        const out = {};
+        locKeys.forEach((k, i) => { out[k] = (vals && vals[i] != null) ? String(vals[i]) : ''; });
+        return out;
+    } catch (e) {
+        return null;
+    }
+};
 // ⚠️ 已废弃：以前用来记录「代码里原本的查询名单」。
 //    现在 visitorIdNos 完全由 FeEnabled 决定，代码里那份已清空，这里保持空 Map 只为兼容旧引用
 const baseVisitorNos = new Map();
 
 const hydrate = async (locConfigs, opts = {}) => {
     const ttl = (opts && opts.ttl !== undefined) ? opts.ttl : 15000;
-    if (!opts.force && hydrateCache.result && (Date.now() - hydrateCache.at) < ttl) {
-        return hydrateCache.result;
-    }
     if (!locConfigs) return { recs: 0, binds: 0, persons: 0, toggled: 0 };
+    const locKeys = Object.keys(locConfigs).filter(k => locConfigs[k] && typeof locConfigs[k] === 'object');
+
+    let stamps = null;
+    if (!opts.force && hydrateCache.result && (Date.now() - hydrateCache.at) < ttl) {
+        // 缓存没过期，还要确认"这段时间里没人改过配置"。
+        // 线上是多实例：这台机器缓存里的旧数据，可能是别的机器已经改过的
+        stamps = await readStamps(locKeys);
+        const same = stamps && hydrateCache.stamps
+            && locKeys.every(k => (stamps[k] || '') === (hydrateCache.stamps[k] || ''));
+        if (same) return hydrateCache.result;
+    }
+
+    // 先读版本号再读数据：这中间要是有人改，下一次会看到新版本号重来一遍
+    if (!stamps) stamps = await readStamps(locKeys);
+    if (!stamps) stamps = {};
+
     let recs = 0, binds = 0, persons = 0, toggled = 0;
     for (const locKey of Object.keys(locConfigs)) {
         const loc = locConfigs[locKey];
@@ -352,25 +480,26 @@ const hydrate = async (locConfigs, opts = {}) => {
 
         try {
             // ⚡ 三类数据并行取，别串行等（每次 Redis 往返约 500ms）
-            const [rmap, bmap, pmap, renewList] = await Promise.all([
-                loadReceptionists(locKey),
-                loadBindings(locKey),
-                loadPersons(locKey),
-                loadRenewOrdered(locKey)
+            //    这三类走严格读：库读不到就抛错、本次跳过，
+            //    绝不能让一次网络抖动把内存里的人员清空（报文会缺人）
+            const [rmap, bmap, pmap, renewList, delRec, delBind, delPerson] = await Promise.all([
+                loadReceptionists(locKey, true),
+                loadBindings(locKey, true),
+                loadPersons(locKey, true),
+                loadRenewOrdered(locKey),
+                loadSet(K.del.rec(locKey), true),
+                loadSet(K.del.bind(locKey), true),
+                loadSet(K.del.person(locKey), true)
             ]);
 
-            if (Object.keys(rmap).length) {
-                loc.receptionists = Object.assign({}, loc.receptionists || {}, rmap);
-                recs += Object.keys(rmap).length;
-            }
-            if (Object.keys(bmap).length) {
-                loc.customReceptionists = Object.assign({}, loc.customReceptionists || {}, bmap);
-                binds += Object.keys(bmap).length;
-            }
-            if (Object.keys(pmap).length) {
-                loc.personDb = Object.assign({}, loc.personDb || {}, pmap);
-                persons += Object.keys(pmap).length;
-            }
+            const base = pristineOf(loc);
+            loc.receptionists = overlay(base.receptionists, rmap, delRec);
+            loc.customReceptionists = overlay(base.customReceptionists, bmap, delBind);
+            loc.personDb = overlay(base.personDb, pmap, delPerson);
+
+            recs += Object.keys(rmap).length;
+            binds += Object.keys(bmap).length;
+            persons += Object.keys(pmap).length;
 
             // 🌟 自动续期的点名名单 = FeRenew（按 FeQueryOrder 保序）
             //    注意：这和「访客通查询」是两回事，访客通名单走 FeVq，互不影响
@@ -383,7 +512,7 @@ const hydrate = async (locConfigs, opts = {}) => {
         }
     }
     const result = { recs, binds, persons, toggled };
-    hydrateCache = { at: Date.now(), result };
+    hydrateCache = { at: Date.now(), result, stamps };
     return result;
 };
 
@@ -391,29 +520,44 @@ const hydrate = async (locConfigs, opts = {}) => {
 const saveReceptionist = async (loc, id, data) => {
     await redis.set(K.rec(loc, id), JSON.stringify(data));   // 不设 ex
     await redis.sadd(K.recIndex(loc), id);
+    await redis.srem(K.del.rec(loc), id).catch(() => 0);      // 重新配上的不算删过
+    await bumpStamp(loc);
 };
 const removeReceptionist = async (loc, id) => {
     await redis.del(K.rec(loc, id));
     await redis.srem(K.recIndex(loc), id);
+    await redis.sadd(K.del.rec(loc), id);                     // 墓碑：代码里写死的也不许复活
+    await bumpStamp(loc);
 };
 
 // 写：人员绑定
 const saveBinding = async (loc, id, data) => {
     await redis.set(K.bind(loc, id), JSON.stringify(data));
     await redis.sadd(K.bindIndex(loc), id);
+    await redis.srem(K.del.bind(loc), id).catch(() => 0);
+    await bumpStamp(loc);
 };
 const removeBinding = async (loc, id) => {
     await redis.del(K.bind(loc, id));
     await redis.srem(K.bindIndex(loc), id);
+    await redis.sadd(K.del.bind(loc), id);                    // "回到大部队"必须真的回到
+    await bumpStamp(loc);
 };
 
 // 迁移状态
 const getMeta = () => readJson(K.meta, null);
 const setMeta = (data) => redis.set(K.meta, JSON.stringify(data));
 
+// 读某厂区的删除墓碑（迁移脚本 / 排查用）：删过的人不能再被代码底稿复活
+const loadDeletions = async (loc) => ({
+    person: await loadSet(K.del.person(loc)),
+    rec: await loadSet(K.del.rec(loc)),
+    bind: await loadSet(K.del.bind(loc))
+});
+
 module.exports = {
     redis, K,
-    loadReceptionists, loadBindings, loadPersons, hydrate,
+    loadReceptionists, loadBindings, loadPersons, hydrate, loadDeletions,
     saveReceptionist, removeReceptionist,
     saveBinding, removeBinding,
     savePerson,

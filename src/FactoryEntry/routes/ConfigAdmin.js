@@ -569,6 +569,13 @@ router.post('/api/person/delete', express.json(), requirePwd, async (req, res) =
 
         await configStore.removePerson(loc, idBase64);
         await hydrateNow(true);
+        // 写完回读：删没删掉要看结果，不能写完就回一句"已删除"糊弄人
+        if (((LOC_CONFIGS[loc] || {}).personDb || {})[idBase64]) {
+            return res.status(500).json({
+                ok: false,
+                msg: '删除没有生效：这个人还在内存配置里，请重试一次（若反复失败，是数据库写入没成功）'
+            });
+        }
         console.log("   [配置管理] 删除人员 " + loc + "/" + nm);
         res.json({ ok: true, loc, idBase64, name: nm });
     } catch (e) {
@@ -610,6 +617,13 @@ router.post('/api/receptionist/delete', express.json(), requirePwd, async (req, 
 
         await configStore.removeReceptionist(loc, id);
         await hydrateNow(true);
+        // 同上：回读确认，删不掉就报错，别骗人
+        if (((LOC_CONFIGS[loc] || {}).receptionists || {})[id]) {
+            return res.status(500).json({
+                ok: false,
+                msg: '删除没有生效：这位接待人还在内存配置里，请重试一次（若反复失败，是数据库写入没成功）'
+            });
+        }
         console.log("   [配置管理] 删除接待人 " + loc + "/" + id + "（" + (rec.receptionistName || '') + "）");
         res.json({ ok: true, loc, id, name: rec.receptionistName || id });
     } catch (e) {

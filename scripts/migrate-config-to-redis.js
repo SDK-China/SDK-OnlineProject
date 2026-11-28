@@ -25,9 +25,17 @@ const main = async () => {
         const recs = cfg.receptionists || {};
         const binds = cfg.customReceptionists || {};
         const persons = cfg.personDb || {};
-        const recIds = Object.keys(recs);
-        const bindIds = Object.keys(binds);
-        const personIds = Object.keys(persons);
+
+        // 在配置管理页删过的（有删除墓碑）不能再写回去，否则等于"删了又复活"
+        let dels = { person: new Set(), rec: new Set(), bind: new Set() };
+        try { dels = await store.loadDeletions(locKey); } catch (e) { /* 读不到就不过滤，交给水合兜底 */ }
+        const recIds = Object.keys(recs).filter(id => !dels.rec.has(id));
+        const bindIds = Object.keys(binds).filter(id => !dels.bind.has(id));
+        const personIds = Object.keys(persons).filter(id => !dels.person.has(id));
+        const skipped = (Object.keys(recs).length - recIds.length)
+            + (Object.keys(binds).length - bindIds.length)
+            + (Object.keys(persons).length - personIds.length);
+        if (skipped) console.log('  ⏭ 跳过已删除的 ' + skipped + ' 条（配置管理页删过，不再写回）');
 
         console.log('\n=== ' + (cfg.title || locKey) + ' ===');
         console.log('  代码里：接待人 ' + recIds.length + ' 位，人员绑定 ' + bindIds.length + ' 条，人员 ' + personIds.length + ' 人');
