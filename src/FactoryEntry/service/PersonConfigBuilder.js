@@ -357,8 +357,10 @@ const buildEntry = async (payload) => {
     const decodeFn = (s) => Buffer.from(String(s), "base64").toString("utf8");
     let entryArr = [];
     try {
-        entryArr = new Function("decode", "return [" + lines.map(l => l.replace(/,\s*$/, "")).join(",") + "];")(decodeFn);
+        //    ⚠️ 必须逐行拼：字段里有 // 注释、URL 里也有 //，拼成一行会把后面的字段和结尾的 ] 一起注释掉
+        entryArr = new Function("decode", "return [\n" + lines.map(l => l.replace(/,\s*$/, "") + ",").join("\n") + "\n];")(decodeFn);
     } catch (e) {
+        console.warn("   [生成器] 字段数组解析失败：" + e.message);
         entryArr = [];
     }
 
