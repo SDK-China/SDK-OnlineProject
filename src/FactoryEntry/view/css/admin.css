@@ -30,7 +30,46 @@ h1 .sub { font-size: .78rem; font-weight: 400; color: #6b7280; }
 /* 面板（避开 Bootstrap 的 .card） */
 .panel { background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.1); margin-bottom: 18px; overflow: hidden; }
 .panel-head { padding: 12px 16px; border-bottom: 1px solid #e5e7eb; display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: .92rem; }
-.panel-head .sub { font-weight: 400; font-size: .74rem; color: #6b7280; }
+.panel-head .sub {
+    font-weight: 400; font-size: .74rem; color: #6b7280;
+    flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 折叠用的面板头：本质是一个按钮，别让它长得像按钮 */
+.panel-toggle {
+    width: 100%;
+    background: #fff;
+    border: 0;
+    border-bottom: 1px solid #e5e7eb;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+    transition: background .15s ease-out, border-color .15s ease-out;
+}
+.panel-toggle:hover { background: #fafbfc; }
+.panel-toggle:focus-visible { outline: 2px solid #3b82f6; outline-offset: -2px; }
+.panel-toggle[aria-expanded="false"] { border-bottom-color: transparent; }
+
+.panel-head .ph-count {
+    margin-left: auto; flex: 0 0 auto;
+    font-size: .72rem; font-weight: 500; color: #4b5563;
+    background: #f1f5f9; border-radius: 999px; padding: 2px 8px;
+}
+.panel-head .ph-chev {
+    flex: 0 0 auto; width: 7px; height: 7px; margin: 0 2px 2px 2px;
+    border-right: 1.6px solid #9aa3af; border-bottom: 1.6px solid #9aa3af;
+    transform: rotate(-45deg);               /* 收起：指向右 */
+    transition: transform .18s ease-out, margin .18s ease-out;
+}
+.panel-toggle[aria-expanded="true"] .ph-chev { transform: rotate(45deg); margin-bottom: -2px; }
+
+@media (prefers-reduced-motion: reduce) {
+    .panel-toggle, .panel-head .ph-chev { transition: none; }
+}
 .panel-body { padding: 0; }
 
 /* 表格 */

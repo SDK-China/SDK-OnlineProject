@@ -55,8 +55,14 @@
     </div>
 
     <div class="panel">
-        <div class="panel-head">接待人 <span class="sub">规则和事由写在这里，组内共用</span></div>
-        <div class="panel-body adm-scroll-sm">
+        <button type="button" class="panel-head panel-toggle" id="recToggle"
+                onclick="toggleRecPanel()" aria-expanded="false" aria-controls="recBody">
+            <span>接待人</span>
+            <span class="sub">规则和事由写在这里，组内共用</span>
+            <span class="ph-count" id="recCount"></span>
+            <span class="ph-chev" aria-hidden="true"></span>
+        </button>
+        <div class="panel-body adm-scroll-sm" id="recBody" hidden>
             <table class="adm-table" id="recTable"></table>
         </div>
     </div>
@@ -316,6 +322,8 @@ function renderRec(){
           +'<td class="text-center" data-label="操作"><span class="del-btn" title="删除这个接待人" onclick="deleteRec(\''+esc(r.id)+'\')">🗑</span></td></tr>';
     });
     document.getElementById('recTable').innerHTML=h+'</tbody>';
+    const badge = document.getElementById('recCount');
+    if(badge) badge.textContent = d.receptionists.length + ' 位';
 }
 
 function renderPeople(){
@@ -354,6 +362,16 @@ function renderPeople(){
 }
 
 function curPerson(id){return DATA[CUR].people.find(p=>p.idBase64===id);}
+
+// 接待人折叠：默认收起（平时不改它，占着两屏高度纯属碍事）
+function toggleRecPanel(){
+    const btn = document.getElementById('recToggle');
+    const body = document.getElementById('recBody');
+    if(!btn || !body) return;
+    const open = btn.getAttribute('aria-expanded') === 'true';
+    btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+    body.hidden = open;
+}
 
 // ---------- 多选：几个人一起开单 ----------
 let PICKED = new Set();
