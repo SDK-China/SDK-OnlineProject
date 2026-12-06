@@ -577,3 +577,56 @@ h1 .sub { font-size: .78rem; font-weight: 400; color: #6b7280; }
 }
 
 @media (prefers-reduced-motion: reduce) { .run-bar i { transition: none; } }
+
+
+/* ==========================================================
+   人员厂区标签
+   ----------------------------------------------------------
+   一个人的人员配置可能在多个厂区。标签本身就是入口：
+   实心 = 已在该厂区（点一下移除）；虚线 = 未配置（点一下复制过去）。
+   颜色沿用页面主色 #3b82f6，不引入新色系。
+   ========================================================== */
+.people-head { flex-wrap: wrap; }
+.panel-note { margin-left: auto; font-size: .7rem; font-weight: 400; color: #9ca3af; }
+.th-sub { margin-left: 4px; font-size: .66rem; font-weight: 400; color: #b6bec9; }
+
+.site-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.site-chip {
+    -webkit-appearance: none; appearance: none;
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 23px; padding: 0 8px; margin: 0;
+    border-radius: 999px; border: 1px solid transparent;
+    background: #fff; font-family: inherit; font-size: .7rem; font-weight: 700;
+    line-height: 1; white-space: nowrap; cursor: pointer; user-select: none;
+    transition: background-color .15s ease-out, border-color .15s ease-out, color .15s ease-out;
+}
+.site-chip:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+.site-chip.on { background: #eff6ff; border-color: #c9dcff; color: #1d4ed8; }
+.site-chip.on:hover { background: #e2efff; border-color: #93c5fd; }
+.site-dot { width: 5px; height: 5px; border-radius: 50%; background: #3b82f6; flex: none; }
+.site-x { margin-left: 1px; font-size: .86rem; font-weight: 400; line-height: 1; color: #93a4bd; }
+.site-chip.on:hover .site-x { color: #dc2626; }
+.site-chip.add { border-style: dashed; border-color: #d9dfe8; color: #64748b; font-weight: 500; padding: 0 9px; }
+.site-chip.add:hover { border-color: #93c5fd; background: #f8fbff; color: #2563eb; }
+
+/* 弹层里的说明 */
+.site-lead { font-size: .84rem; color: #111827; line-height: 1.6; }
+.site-warn {
+    background: #fef2f2; border: 1px solid #fecaca; color: #991b1b;
+    border-radius: 9px; padding: 9px 11px; font-size: .8rem; line-height: 1.6; margin-bottom: 4px;
+}
+.site-list { margin: 10px 0 2px; padding-left: 18px; font-size: .78rem; line-height: 1.85; color: #4b5563; }
+.site-list li::marker { color: #b6c0cd; }
+.site-list b { color: #111827; }
+
+@media (max-width: 720px) {
+    .panel-note { flex: 1 0 100%; margin: 3px 0 0; }
+    /* 厂区标签和「由谁接」一样：标签行上下排，不挤在右侧 */
+    .adm-table td[data-label="厂区"] { display: block; }
+    .adm-table td[data-label="厂区"]::before { display: block; margin-bottom: 5px; }
+    .site-chip { height: 25px; font-size: .72rem; }   /* 手指好点 */
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .site-chip { transition: none; }
+}

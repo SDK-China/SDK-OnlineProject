@@ -79,6 +79,17 @@ router.get('/api/overview', async (req, res) => {
         await hydrateNow(false);
         const locs = {};
 
+        // 🌟 每个人的「人员配置在哪些厂区」：扫一遍所有厂区，卡片上要显示。
+        //    只看 personDb，不涉及任何接待人绑定；以后新增厂区会自动多一个键。
+        const locKeys = Object.keys(LOC_CONFIGS).filter(k => LOC_CONFIGS[k] && typeof LOC_CONFIGS[k] === 'object');
+        const presentIn = {};
+        for (const lk of locKeys) {
+            for (const pid of Object.keys(LOC_CONFIGS[lk].personDb || {})) {
+                if (!presentIn[pid]) presentIn[pid] = [];
+                if (!presentIn[pid].includes(lk)) presentIn[pid].push(lk);
+            }
+        }
+
         for (const locKey of Object.keys(LOC_CONFIGS)) {
             const loc = LOC_CONFIGS[locKey];
             if (!loc || typeof loc !== 'object') continue;
@@ -115,6 +126,8 @@ router.get('/api/overview', async (req, res) => {
                     idBase64,
                     idNo: pickField(fields, l => l.includes('证件号码')),
                     name: pickField(fields, l => l === '姓名'),
+                    // 这个人的配置目前在哪几个厂区（数组顺序 = 厂区配置顺序）
+                    locs: presentIn[idBase64] || [locKey],
                     // 由谁接（详情）
                     assigned: uniq.map(rid => {
                         const r = recs[rid] || {};
@@ -635,6 +648,82 @@ router.post('/api/person/reset', express.json(), requirePwd, async (req, res) =>
         await hydrateNow(true);
         res.json({ ok: true, loc, idBase64 });
     } catch (e) {
+        res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+// ==========================================
+// 人员的「厂区归属」：加入 / 移除
+// ------------------------------------------------------------
+// ⛔ 硬约束：这里只动 FePerson（人员资料）与厂区名单，
+//    绝不碰 FeBind / FeBindIndex / FeRec —— 任何人的接待人配置都不能动。
+//    加厂区 = 把人员字段深拷贝过去；减厂区 = 删这一份人员字段 + 本地名单。
+//    减到一条不剩 = 这个人没有人员配置了（等同删除），接待人绑定依旧保留。
+// ==========================================
+const personLocs = (idBase64) => Object.keys(LOC_CONFIGS).filter(k => {
+    const c = LOC_CONFIGS[k];
+    return !!(c && c.personDb && Array.isArray(c.personDb[idBase64]));
+});
+
+router.post('/api/person/locations/add', express.json(), requirePwd, async (req, res) => {
+    try {
+        const from = String((req.body && req.body.loc) || '');
+        const to = String((req.body && req.body.target) || '');
+        const idBase64 = String((req.body && req.body.idBase64) || '').trim();
+
+        if (!LOC_CONFIGS[from]) return res.status(400).json({ ok: false, msg: '来源厂区不存在' });
+        if (!LOC_CONFIGS[to]) return res.status(400).json({ ok: false, msg: '目标厂区不存在' });
+        if (from === to) return res.status(400).json({ ok: false, msg: '来源和目标不能是同一个厂区' });
+        if (!idBase64) return res.status(400).json({ ok: false, msg: '缺少证件号' });
+
+        await hydrateNow(true);
+        if (Array.isArray((LOC_CONFIGS[to].personDb || {})[idBase64])) {
+            return res.json({ ok: true, already: true, from, target: to, idBase64, locs: personLocs(idBase64) });
+        }
+        const fields = (LOC_CONFIGS[from].personDb || {})[idBase64];
+        if (!Array.isArray(fields)) {
+            return res.status(404).json({ ok: false, msg: '这个人在来源厂区没有人员配置，刷新页面再试' });
+        }
+
+        // 深拷贝：两份配置从此各自独立，之后改其中一个不会串改另一个
+        await configStore.savePerson(to, idBase64, JSON.parse(JSON.stringify(fields)));
+        await hydrateNow(true);
+        if (!Array.isArray((LOC_CONFIGS[to].personDb || {})[idBase64])) {
+            return res.status(500).json({ ok: false, msg: '加入没有生效：目标厂区读不到这个人，请重试一次' });
+        }
+        console.log("   [配置管理] 人员厂区新增 " + idBase64 + "：" + from + " → " + to);
+        res.json({ ok: true, from, target: to, idBase64, locs: personLocs(idBase64) });
+    } catch (e) {
+        console.error("   [配置管理] 加入厂区失败：" + e.message);
+        res.status(500).json({ ok: false, msg: e.message });
+    }
+});
+
+router.post('/api/person/locations/remove', express.json(), requirePwd, async (req, res) => {
+    try {
+        const loc = String((req.body && req.body.loc) || '');
+        const idBase64 = String((req.body && req.body.idBase64) || '').trim();
+        if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
+        if (!idBase64) return res.status(400).json({ ok: false, msg: '缺少证件号' });
+
+        await hydrateNow(true);
+        const fields = (LOC_CONFIGS[loc].personDb || {})[idBase64];
+        if (!Array.isArray(fields)) {
+            return res.status(404).json({ ok: false, msg: '这个人在该厂区没有人员配置，刷新页面再试' });
+        }
+        const nameField = fields.find(x => x.label === '姓名');
+        const name = nameField && nameField.fieldData ? String(nameField.fieldData.value) : idBase64;
+
+        await configStore.removePersonFromLoc(loc, idBase64);
+        await hydrateNow(true);
+        if (Array.isArray((LOC_CONFIGS[loc].personDb || {})[idBase64])) {
+            return res.status(500).json({ ok: false, msg: '移除没有生效：这个人还在该厂区配置里，请重试一次' });
+        }
+        const locs = personLocs(idBase64);
+        console.log("   [配置管理] 人员厂区移除 " + idBase64 + "：" + loc + (locs.length ? "" : "（最后一个厂区，已无人员配置）"));
+        res.json({ ok: true, loc, idBase64, name, locs, deletedAll: locs.length === 0 });
+    } catch (e) {
+        console.error("   [配置管理] 移除厂区失败：" + e.message);
         res.status(500).json({ ok: false, msg: e.message });
     }
 });

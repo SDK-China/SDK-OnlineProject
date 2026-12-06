@@ -233,6 +233,37 @@ const removePerson = async (loc, idBase64) => {
     await bumpStamp(loc);
 };
 
+// 从某个厂区移除「人员配置」，但保留接待人绑定 —— 硬约束：接待人配置一个字都不动
+// ------------------------------------------------------------
+// 只删 FePerson / 索引 / 顺序 / 三个名单，不碰 FeBind、FeBindIndex、FeRec。
+// 所以以后把这个人加回同一厂区，他的「由谁接」还是原来那位接待人。
+// 删到最后一条厂区时，这个人在系统里就没有人员配置了（等于删除），
+// 但绑定仍然保留（不展示、不参与出单）。
+const removePersonFromLoc = async (loc, idBase64) => {
+    await redis.del(K.person(loc, idBase64));
+    await redis.srem(K.personIndex(loc), idBase64);
+    await redis.srem(K.enabled(loc), idBase64);
+    await redis.srem(K.disabled(loc), idBase64);
+    await redis.srem(K.vq(loc), idBase64);
+    await redis.srem(K.renew(loc), idBase64);
+
+    // 三个顺序表都要摘掉，否则会留下「已删的人」的空洞
+    const dropFromOrder = async (key) => {
+        const order = await readOrder(key);
+        const next = order.filter(x => x !== idBase64);
+        if (next.length !== order.length) await redis.set(key, JSON.stringify(next));
+    };
+    await Promise.all([
+        dropFromOrder(K.personOrder(loc)),
+        dropFromOrder(K.queryOrder(loc)),
+        dropFromOrder(K.vqOrder(loc))
+    ]);
+
+    // 记墓碑：就算这个人原本写在代码底稿里，也不许下次水合又复活
+    await redis.sadd(K.del.person(loc), idBase64);
+    await bumpStamp(loc);
+};
+
 // 显式保存人员顺序（迁移时用）
 const savePersonOrder = async (loc, ids) => {
     const arr = Array.isArray(ids) ? ids : [];
@@ -594,7 +625,7 @@ module.exports = {
     saveReceptionist, removeReceptionist,
     saveBinding, removeBinding,
     savePerson,
-    loadEnabled, loadDisabled, setPersonEnabled, savePersonOrder, removePerson, findReceptionist, getPerson,
+    loadEnabled, loadDisabled, setPersonEnabled, savePersonOrder, removePerson, removePersonFromLoc, findReceptionist, getPerson,
     loadQueryList, saveQueryList,
     loadVqList, setPersonVq, saveVqList, addPeopleToVq, addPeopleToRenew, removePeopleFromVq,
     loadRenewList, loadRenewOrdered, setPersonRenew, saveRenewList,

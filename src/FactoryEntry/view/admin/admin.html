@@ -41,7 +41,7 @@
     <div class="tabs" id="tabs"></div>
 
     <div class="d-flex align-items-center gap-2 mb-3 flex-wrap adm-toolbar">
-        <input class="form-control adm-search" id="q" placeholder="搜姓名 / 证件号 / 接待人">
+        <input class="form-control adm-search" id="q" placeholder="搜姓名 / 证件号 / 接待人 / 厂区">
         <button class="btn btn-sm btn-outline-primary adm-audit" onclick="openAudit()"
                 title="查每个人的访客证到期时间，找出已经过期、也不打算续期的人">🩺 访客通体检</button>
         <span class="text-muted adm-hint">改完立即入库，下一次自动续期生效</span>
@@ -68,7 +68,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-head">人员 <span class="sub" id="pcount"></span></div>
+        <div class="panel-head people-head">人员 <span class="sub" id="pcount"></span><span class="panel-note">厂区标签点一下就能增减</span></div>
         <div class="panel-body adm-scroll">
             <table class="adm-table" id="peopleTable"></table>
         </div>
@@ -194,7 +194,7 @@ function busy(s){chrome(!!s);document.getElementById('loadingBar').textContent='
 
 // 骨架表头与真实表头完全一致：加载完成后表头不动，只有数据行从骨架变成内容
 const SK_HEAD_REC='<thead><tr><th>接待人</th><th class="hide-sm">工号</th><th class="hide-sm">部门</th><th>续期规则</th><th>事由</th><th>带人</th><th class="text-center">操作</th></tr></thead><tbody>';
-const SK_HEAD_PPL='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th><th class="text-center">访客通查询</th><th class="text-center">自动续期</th><th class="text-center">操作</th></tr></thead><tbody>';
+const SK_HEAD_PPL='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>厂区</th><th>由谁接</th><th class="text-center">访客通查询</th><th class="text-center">自动续期</th><th class="text-center">操作</th></tr></thead><tbody>';
 
 // 骨架行：列宽与真实列对应，行高对齐真实行，避免内容到位时跳动
 function skRows(n,cells){
@@ -204,7 +204,7 @@ function skRows(n,cells){
             if(i===0) return '<td><div style="display:flex;align-items:center;gap:10px">'
                 +'<div class="sk sk-avatar"></div><div class="sk sk-cell" style="width:62px"></div></div></td>';
             if(i===cells-1) return '<td><div class="sk sk-cell sk-dot"></div></td>';
-            if(cells===6&&(i===3||i===4)) return '<td><div class="sk sk-switch" style="margin:0 auto"></div></td>';
+            if(cells===7&&(i===4||i===5)) return '<td><div class="sk sk-switch" style="margin:0 auto"></div></td>';
             return '<td><div class="sk sk-cell" style="width:'+(w[i]||'10%')+'"></div></td>';
         }).join('')+'</tr>').join('');
 }
@@ -216,11 +216,11 @@ function showSkeleton(){
     // 真实卡片是「每个厂区 + 合计」，当前 2 厂区 → 3 张；数量对齐才不会跳动
     const nCard=DATA?Object.keys(DATA).length+1:3;
     document.getElementById('stats').innerHTML=Array.from({length:nCard})
-        .map(()=>'<div class="col-6 col-md-3"><div class="sk sk-card"></div></div>').join('');
+        .map(()=>'<div class="'+statCol(nCard)+'"><div class="sk sk-card"></div></div>').join('');
     document.getElementById('tabs').innerHTML='<div class="sk sk-pill"></div><div class="sk sk-pill"></div>';
     // 行数给够，让容器被自己的 max-height 截住 —— 这样骨架高度 = 真实高度，不跳动
     document.getElementById('recTable').innerHTML=SK_HEAD_REC+skRows(6,7)+'</tbody>';
-    document.getElementById('peopleTable').innerHTML=SK_HEAD_PPL+skRows(20,6)+'</tbody>';
+    document.getElementById('peopleTable').innerHTML=SK_HEAD_PPL+skRows(20,7)+'</tbody>';
 }
 
 async function api(url,body){
@@ -288,17 +288,27 @@ function metaHtml(d){
         +(none?' · <b style="color:#dc2626">无人接 '+none+'</b>':'');
 }
 
+// 统计卡列宽：有几个厂区就铺满一行（2 厂区 → 3 张各 1/3，3 厂区 → 4 张各 1/4）
+function statCol(n){ return 'col-6 col-md-' + (n<=4 ? Math.max(3, Math.floor(12/n)) : 3); }
+
 function renderStats(){
+    // 同一个人可能在多个厂区各有一份配置：合计按"人"去重，另标配置份数，
+    // 否则加一个厂区就会让"合计人数"凭空 +1，看起来像多了一个人。
+    const allIds=[];
+    Object.keys(DATA).forEach(k=>DATA[k].people.forEach(p=>allIds.push(p.idBase64)));
+    const uniq=new Set(allIds);
+    const cardCls=statCol(Object.keys(DATA).length+1);
     document.getElementById('stats').innerHTML=Object.keys(DATA).map(k=>{
         const d=DATA[k];
-        return '<div class="col-6 col-md-3"><div class="stat-panel" data-loc="'+k+'">'
+        return '<div class="'+cardCls+'"><div class="stat-panel" data-loc="'+k+'">'
             +'<div class="k">'+esc(d.title)+'</div>'
             +'<div class="v">'+d.people.length+'<small> 人</small></div>'
             +'<div class="m" data-role="meta">'+metaHtml(d)+'</div></div></div>';
     }).join('')
-    +'<div class="col-6 col-md-3"><div class="stat-panel"><div class="k">合计</div><div class="v">'
-    +Object.values(DATA).reduce((a,d)=>a+d.people.length,0)+'<small> 人</small></div>'
-    +'<div class="m">接待人 '+Object.values(DATA).reduce((a,d)=>a+d.receptionists.length,0)+' 位</div></div></div>';
+    +'<div class="'+cardCls+'"><div class="stat-panel"><div class="k">合计</div><div class="v">'
+    +uniq.size+'<small> 人</small></div>'
+    +'<div class="m">共 '+allIds.length+' 份人员配置 · 接待人 '
+    +Object.values(DATA).reduce((a,d)=>a+d.receptionists.length,0)+' 位</div></div></div>';
 }
 
 function renderTabs(){
@@ -328,13 +338,15 @@ function renderRec(){
 
 function renderPeople(){
     const d=DATA[CUR], kw=KW.trim().toLowerCase();
-    const list=d.people.filter(p=>!kw||[p.name,p.idNo,p.receptionistName].join(' ').toLowerCase().includes(kw));
+    const siteText=p=>(p.locs&&p.locs.length?p.locs:[CUR]).map(k=>((DATA[k]||{}).title||k)).join(' ');
+    const list=d.people.filter(p=>!kw||[p.name,p.idNo,p.receptionistName,siteText(p)].join(' ').toLowerCase().includes(kw));
     document.getElementById('pcount').textContent='共 '+d.people.length+' 人'+(kw?'，匹配 '+list.length:'');
-    let h='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th><th>由谁接</th>'
+    let h='<thead><tr><th>姓名</th><th class="hide-sm">证件号</th>'
+        +'<th>厂区<span class="th-sub">可增减</span></th><th>由谁接</th>'
         +'<th class="text-center" title="开启后，这个人会出现在「访客通」查询页面上（手动查看状态用）">访客通查询</th>'
         +'<th class="text-center" title="开启后，他的访客证到期时系统会自动出单续期">自动续期</th>'
         +'<th class="text-center">操作</th></tr></thead><tbody>';
-    if(!list.length){h+='<tr><td colspan="6" class="adm-empty">没有匹配的人</td></tr>';}
+    if(!list.length){h+='<tr><td colspan="7" class="adm-empty">没有匹配的人</td></tr>';}
     list.forEach(p=>{
         const chips = p.assigned.length
             ? p.assigned.map(a=>'<span class="pill '+(a.known?'pill-blue':'pill-amber')+' mr-1" title="事由：'+esc(a.reason||'')+' | 规则 ≤'+a.threshold+'天续'+a.days+'天">'
@@ -345,6 +357,7 @@ function renderPeople(){
           +' aria-label="选择 '+esc(p.name||'这个人')+'"'
           +(PICKED.has(p.idBase64)?' checked':'')+' onchange="onPickChange()"> '+esc(p.name||'(未命名)')+'</td>'
           +'<td class="mono hide-sm" data-label="证件号">'+esc(maskId(p.idNo))+'</td>'
+          +'<td class="sites" data-label="厂区">'+siteChips(p)+'</td>'
           +'<td style="max-width:420px" data-label="由谁接">'+chips
           +' <span class="add-rec" onclick="addRec(\''+p.idBase64+'\')">+ 加人接</span></td>'
           +'<td class="text-center" data-label="访客通查询"><div class="form-check form-switch d-inline-block m-0">'
@@ -362,6 +375,99 @@ function renderPeople(){
 }
 
 function curPerson(id){return DATA[CUR].people.find(p=>p.idBase64===id);}
+
+// ---------- 人员配置在哪些厂区 + 自由增减 ----------
+// 只动人员资料（FePerson）；接待人绑定（FeBind/FeRec）一个字都不碰。
+// 厂区列表来自 DATA 的键，不写死两个厂区：以后加厂区会自动多一个标签。
+function siteShort(title){ return String(title||'').replace(/\s*厂区\s*$/,''); }
+function siteKeysOf(p){
+    const all=Object.keys(DATA||{});
+    const mine=Array.isArray(p&&p.locs)?p.locs.filter(k=>all.includes(k)):[];
+    return { all, mine: mine.length?mine:[CUR] };
+}
+function siteChips(p){
+    const s=siteKeysOf(p);
+    const on=s.all.filter(k=>s.mine.includes(k));
+    const off=s.all.filter(k=>!s.mine.includes(k));
+    const nm=p.name||'这个人';
+    return '<div class="site-chips">'
+        +on.map(k=>{
+            const t=siteShort((DATA[k]||{}).title||k);
+            return '<button type="button" class="site-chip on" onclick="removeSite(\''+p.idBase64+'\',\''+k+'\')"'
+                +' aria-label="把'+esc(nm)+'从'+esc(t)+'移除" title="点一下：从'+esc(t)+'移除（不动接待人）">'
+                +'<span class="site-dot" aria-hidden="true"></span>'+esc(t)
+                +'<span class="site-x" aria-hidden="true">×</span></button>';
+        }).join('')
+        +off.map(k=>{
+            const t=siteShort((DATA[k]||{}).title||k);
+            return '<button type="button" class="site-chip add" onclick="addSite(\''+p.idBase64+'\',\''+k+'\')"'
+                +' aria-label="把'+esc(nm)+'加到'+esc(t)+'" title="点一下：把人员资料复制到'+esc(t)+'（不动接待人）">+ '+esc(t)+'</button>';
+        }).join('')
+        +'</div>';
+}
+
+async function addSite(idBase64, target){
+    const p=curPerson(idBase64); if(!p) return;
+    if(!DATA[target]) return tip('厂区不存在，刷新页面再试',1);
+    const from=siteShort((DATA[CUR]||{}).title||CUR);
+    const to=siteShort((DATA[target]||{}).title||target);
+    const nm=p.name||'该员工';
+    const yes=await askDialog({
+        title:'把人员配置加到 '+to,
+        html:'<div class="site-lead">把「'+esc(nm)+'」的人员配置加到 <b>'+esc(to)+'</b>？</div>'
+            +'<ul class="site-list">'
+            +'<li>从 <b>'+esc(from)+'</b> 复制全部人员资料：姓名、证件、照片、社保/在职证明</li>'
+            +'<li><b>接待人配置一个字都不动</b>：'+esc(to)+' 原来绑了谁就还是谁，没绑过的还是没人接</li>'
+            +'<li><b>不会自动开启</b>访客通 / 自动续期，只把资料放过去</li>'
+            +'<li>不会提交任何单据</li>'
+            +'</ul>',
+        ok:'确认加到 '+to
+    });
+    if(!yes) return;
+    chrome(true);
+    try{
+        const j=await api('/FactoryEntry/Admin/api/person/locations/add',{loc:CUR,target,idBase64});
+        await load(true);
+        tip(j.already?('「'+nm+'」在'+to+'已经有配置了'):('已把「'+nm+'」加到'+to+'；续期 / 访客通未开启'));
+    }catch(e){ tip(e.message,1); }
+    finally{ chrome(false); }
+}
+
+async function removeSite(idBase64, loc){
+    const p=curPerson(idBase64); if(!p) return;
+    if(!DATA[loc]) return tip('厂区不存在，刷新页面再试',1);
+    const mine=siteKeysOf(p).mine;
+    const isLast=mine.length<=1;
+    const short=siteShort((DATA[loc]||{}).title||loc);
+    const nm=p.name||'该员工';
+    const html=isLast
+        ? '<div class="site-warn">这是「'+esc(nm)+'」最后一个厂区。移除后，他在系统里就没有任何人员配置了（等同删除）。</div>'
+          +'<ul class="site-list">'
+          +'<li>只删人员资料；<b>接待人配置不动</b>（不删、不改，以后重新录入还是原来那位）</li>'
+          +'<li>'+esc(short)+' 的访客通 / 自动续期名单会一并移除</li>'
+          +'<li>不发任何包，已有访客单不受影响</li>'
+          +'</ul>'
+        : '<div class="site-lead">把「'+esc(nm)+'」从 <b>'+esc(short)+'</b> 移除？</div>'
+          +'<ul class="site-list">'
+          +'<li>只删这个厂区的人员资料，其他厂区不受影响</li>'
+          +'<li><b>接待人配置一律不动</b>（原来绑了谁就还是谁，加回来仍然生效）</li>'
+          +'<li>'+esc(short)+' 的访客通 / 自动续期名单会一并移除</li>'
+          +'<li>不发任何包</li>'
+          +'</ul>';
+    const yes=await askDialog({
+        title:isLast?'移除最后一个厂区':'从 '+short+' 移除',
+        html, ok:isLast?'移除并删除':'确认移除', danger:true
+    });
+    if(!yes) return;
+    chrome(true);
+    try{
+        const j=await api('/FactoryEntry/Admin/api/person/locations/remove',{loc,idBase64});
+        if(loc===CUR){ PICKED.delete(idBase64); renderBulk(); }
+        await load(true);
+        tip(j.deletedAll?('「'+nm+'」已移除最后一个厂区，人员配置已删除'):('已把「'+nm+'」从'+short+'移除'));
+    }catch(e){ tip(e.message,1); }
+    finally{ chrome(false); }
+}
 
 // 接待人折叠：默认收起（平时不改它，占着两屏高度纯属碍事）
 function toggleRecPanel(){
@@ -438,28 +544,40 @@ function askDialog(opt){
         yes.className = 'btn btn-sm ' + (opt.danger ? 'btn-danger' : 'btn-primary');
         no.textContent = opt.cancel || '取消';
         let settled = false;
-        const finish = function(v){
+        const finish = function(v, skipHide){
             if(settled) return;
             settled = true;
             yes.onclick = null; no.onclick = null;
-            dlg.removeEventListener('hidden.bs.modal', onHide);
+            dlg.removeEventListener('hide.bs.modal', onHide);
             // ⚠️ 确认弹层是叠在别的弹层上的。Bootstrap 关掉上层时会把 body 的
             //    modal-open 一起摘掉，下面的弹层还在，页面就能跟着滚了 —— 这里补回来
             dlg.addEventListener('hidden.bs.modal', function(){
                 if (document.querySelector('.modal.show')) document.body.classList.add('modal-open');
             }, { once: true });
-            bootstrap.Modal.getOrCreateInstance(dlg).hide();
+            if (!skipHide) bootstrap.Modal.getOrCreateInstance(dlg).hide();
             resolve(v);
         };
-        const onHide = function(){ finish(false); };
+        // 用 hide.bs.modal 而不是 hidden.bs.modal：
+        //   - hide 事件在本次关闭开始时就到了，不会像 hidden 那样"迟到"到下一次弹层
+        //   - 用户点 × / 遮罩 / Esc 时，Bootstrap 自己会关，这里只负责 resolve（skipHide）
+        const onHide = function(){ finish(false, true); };
         yes.onclick = function(){ finish(true); };
         no.onclick = function(){ finish(false); };
-        dlg.addEventListener('hidden.bs.modal', onHide);
+        dlg.addEventListener('hide.bs.modal', onHide);
+
+        // Bootstrap 在上一次关闭动画没走完时会静默忽略 show() —— 等它收完再开，
+        // 否则会出现"快速取消后马上点下一个标签没反应"。
+        const inst = bootstrap.Modal.getOrCreateInstance(dlg);
+        if (inst._isTransitioning) {
+            dlg.addEventListener('hidden.bs.modal', function(){ if (!settled) inst.show(); }, { once: true });
+        } else {
+            inst.show();
+        }
+
         // 确认层要压在别的弹层之上：弹层本身靠 #askDlg 的 z-index，
         // 它那层暗色遮罩要单独抬 —— Bootstrap 给每个弹层各插一个 .modal-backdrop，
         // 默认都是 1050，会被下面的弹层（1055）盖住，看起来像"点了没反应"
         const bdBefore = document.querySelectorAll('.modal-backdrop').length;
-        bootstrap.Modal.getOrCreateInstance(dlg).show();
         setTimeout(function(){
             const bds = document.querySelectorAll('.modal-backdrop');
             if (bds.length > bdBefore) bds[bds.length - 1].style.zIndex = '1080';
@@ -1072,9 +1190,16 @@ async function removeRec(idBase64, recId){
 
 async function deletePerson(idBase64){
     const p = curPerson(idBase64); if(!p) return;
-    if(!confirm('🗑 彻底删除「'+p.name+'」？\n\n'
-        + '会同时删掉：人员资料、接待人绑定、开关状态。\n'
-        + '已有的历史访客单不受影响，但系统以后不会再管理这个人。\n\n'
+    // 这个人可能同时在多个厂区：这里只删当前厂区，别骗人说"彻底删除"
+    const locs=(p.locs&&p.locs.length?p.locs:[CUR]);
+    const here=siteShort((DATA[CUR]||{}).title||CUR);
+    const others=locs.filter(k=>k!==CUR).map(k=>siteShort((DATA[k]||{}).title||k));
+    if(!confirm('🗑 从「'+here+'」删除「'+p.name+'」？\n\n'
+        + (others.length
+            ? '注意：他还在 '+others.join('、')+' 有人员配置，那些厂区不受影响。\n\n'
+            : '这是他在系统里的最后一份人员配置，删掉后系统不再管理这个人。\n\n')
+        + '会删掉这个厂区的：人员资料、接待人绑定、开关状态。\n'
+        + '已有的历史访客单不受影响。\n\n'
         + '⚠️ 不可恢复。')) return;
     const pwd = prompt('删除「'+p.name+'」需要再次输入密码：');
     if(!pwd) return;
