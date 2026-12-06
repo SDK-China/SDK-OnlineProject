@@ -51,6 +51,10 @@ const checkSingleStatus = async (id, queryConfig) => {
     return result;
 };
 
+// 逐个查询的节奏：「报备调试 / 自动续期」和「配置管理·访客通体检」共用这一份
+//   —— 两个入口查的是同一条接口，间隔必须一致，否则一边快一边慢
+const STATUS_QUERY_INTERVAL_MS = 80;
+
 const getAllStatuses = async (queryConfig) => {
     const statusMap = {};
     const decodedIds = queryConfig.visitorIdNos.map(id => decode(id));
@@ -58,7 +62,7 @@ const getAllStatuses = async (queryConfig) => {
     const promises = [];
     for (const id of decodedIds) {
         promises.push(checkSingleStatus(id, queryConfig));
-        await delay(80);
+        await delay(STATUS_QUERY_INTERVAL_MS);
     }
 
     const results = await Promise.all(promises);
@@ -638,4 +642,4 @@ const calculatePendingPlan = (idStatusMap, locConfig, opts = {}) => {
     return { totalPendingCount: pendingItems.length, requests };
 };
 
-module.exports = { GLOBAL_HEADERS, checkSingleStatus, getAllStatuses, checkSafeToRun, submitApplication, calculatePlan, calculatePendingPlan, normalizeCustomReceptionists, resolveCustomReceptionists };
+module.exports = { GLOBAL_HEADERS, STATUS_QUERY_INTERVAL_MS, checkSingleStatus, getAllStatuses, checkSafeToRun, submitApplication, calculatePlan, calculatePendingPlan, normalizeCustomReceptionists, resolveCustomReceptionists };

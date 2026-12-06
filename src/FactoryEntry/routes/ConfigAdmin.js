@@ -779,7 +779,10 @@ router.post('/api/receptionist', express.json(), requirePwd, async (req, res) =>
 //   3) 已过期 且 没开自动续期  → 现在去访客通上什么都看不到，建议关掉
 //      从没有过任何记录，也没开自动续期 → 同理
 // ==========================================
-const AUDIT_CONCURRENCY = 6;    // 同时打几个查询；太大宜搭会掐
+// 查询节奏与「报备调试 / 自动续期」完全一致：
+//   逐人串行、每人间隔 STATUS_QUERY_INTERVAL_MS（80ms），发完再统一等结果。
+//   原来是 6 并发 + 批间 120ms，比报备调试猛得多，宜搭容易掐；
+//   统一成同一份节奏后，两个入口对宜搭的压力一模一样。
 const AUDIT_MAX_PEOPLE = 80;
 
 router.post('/api/vq/audit', express.json(), requirePwd, async (req, res) => {
@@ -804,52 +807,50 @@ router.post('/api/vq/audit', express.json(), requirePwd, async (req, res) => {
         const rows = [];
         let failed = 0;
 
-        for (let i = 0; i < ids.length; i += AUDIT_CONCURRENCY) {
-            const batch = ids.slice(i, i + AUDIT_CONCURRENCY);
-            const got = await Promise.all(batch.map(async (idBase64) => {
-                const rawId = decode(idBase64);
-                const r = await feSvc.checkSingleStatus(rawId, cfg.query);
-                return { idBase64, r };
-            }));
+        // 先按「报备调试」的节奏把所有人发出去（不等结果），再统一等结果
+        const promises = [];
+        for (const idBase64 of ids) {
+            promises.push(feSvc.checkSingleStatus(decode(idBase64), cfg.query).then(r => ({ idBase64, r })));
+            await delay(feSvc.STATUS_QUERY_INTERVAL_MS);
+        }
+        const got = await Promise.all(promises);
 
-            for (const g of got) {
-                const base = {
-                    idBase64: g.idBase64,
-                    name: nameOf(loc, g.idBase64),
-                    renewEnabled: renewSet.has(g.idBase64)
-                };
-                if (!g.r || !g.r.success) {
-                    failed++;
-                    rows.push(Object.assign(base, {
-                        state: 'error', stateText: '查询失败（可能是令牌过期或网络问题）',
-                        lastDate: '', daysLeft: null, suggest: false
-                    }));
-                    continue;
-                }
-                let maxEnd = 0;
-                for (const x of (g.r.records || [])) {
-                    if (String(x.flowStatus) === '3') continue;
-                    const end = parseInt(x.dateEnd || x.rangeEnd);
-                    if (Number.isFinite(end) && end > maxEnd) maxEnd = end;
-                }
-                if (!maxEnd) {
-                    rows.push(Object.assign(base, {
-                        state: 'no-record', stateText: '从来没有过入厂记录',
-                        lastDate: '无记录', daysLeft: null,
-                        suggest: !base.renewEnabled
-                    }));
-                    continue;
-                }
-                const daysLeft = getBeijingDayId(maxEnd) - todayId;
+        for (const g of got) {
+            const base = {
+                idBase64: g.idBase64,
+                name: nameOf(loc, g.idBase64),
+                renewEnabled: renewSet.has(g.idBase64)
+            };
+            if (!g.r || !g.r.success) {
+                failed++;
                 rows.push(Object.assign(base, {
-                    state: daysLeft < 0 ? 'expired' : 'active',
-                    stateText: daysLeft < 0 ? ('已过期 ' + Math.abs(daysLeft) + ' 天') : ('还剩 ' + daysLeft + ' 天'),
-                    lastDate: tsToDate(maxEnd),
-                    daysLeft,
-                    suggest: daysLeft < 0 && !base.renewEnabled
+                    state: 'error', stateText: '查询失败（可能是令牌过期或网络问题）',
+                    lastDate: '', daysLeft: null, suggest: false
                 }));
+                continue;
             }
-            if (i + AUDIT_CONCURRENCY < ids.length) await delay(120);
+            let maxEnd = 0;
+            for (const x of (g.r.records || [])) {
+                if (String(x.flowStatus) === '3') continue;
+                const end = parseInt(x.dateEnd || x.rangeEnd);
+                if (Number.isFinite(end) && end > maxEnd) maxEnd = end;
+            }
+            if (!maxEnd) {
+                rows.push(Object.assign(base, {
+                    state: 'no-record', stateText: '从来没有过入厂记录',
+                    lastDate: '无记录', daysLeft: null,
+                    suggest: !base.renewEnabled
+                }));
+                continue;
+            }
+            const daysLeft = getBeijingDayId(maxEnd) - todayId;
+            rows.push(Object.assign(base, {
+                state: daysLeft < 0 ? 'expired' : 'active',
+                stateText: daysLeft < 0 ? ('已过期 ' + Math.abs(daysLeft) + ' 天') : ('还剩 ' + daysLeft + ' 天'),
+                lastDate: tsToDate(maxEnd),
+                daysLeft,
+                suggest: daysLeft < 0 && !base.renewEnabled
+            }));
         }
 
         // 名单里有、库里已经没有的人：直接建议清掉
