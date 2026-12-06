@@ -184,7 +184,7 @@ tbody tr:hover td { background: #fbfcfd; }
 }
 
 /* 一人多接待人：每个轨迹一行 */
-.track-line { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; padding: 1px 0; }
+.track-line { display: flex; align-items: baseline; column-gap: 9px; row-gap: 3px; flex-wrap: wrap; padding: 1px 0; }
 .track-line + .track-line { border-top: 1px dashed #f0f2f5; margin-top: 5px; padding-top: 6px; }
 .track-rec {
     display: inline-flex;
@@ -201,7 +201,8 @@ tbody tr:hover td { background: #fbfcfd; }
 }
 .track-rec::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #94a3b8; }
 .track-date { font-family: var(--mono); font-size: .74rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.track-rule { font-size: .7rem; color: var(--faint); }
+/* 续期规则默认独占一行：否则窄列里「≤2天续7天」常被挤成最后两个字换行，很难看 */
+.track-rule { flex: 1 0 100%; font-size: .7rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* 状态：一个点 + 一个词，不再用糖果色块 */
 .status-badge {
@@ -528,7 +529,7 @@ pre.code-body { color: #e2b47a; white-space: pre-wrap; word-break: break-all; }
     .person-table td:first-child br { display: none; }
     .person-table .id-mask { margin: 0 0 0 auto; font-size: .62rem; }
     tbody tr:hover td { background: transparent; }
-    .track-line { gap: 7px; padding: 3px 0; }
+    .track-line { column-gap: 7px; row-gap: 3px; padding: 3px 0; }
     .track-line + .track-line { margin-top: 4px; padding-top: 6px; }
 
     .req-header { padding: 9px 11px; }
