@@ -60,3 +60,8 @@ function startAuto(dryRun) {
 }
 
 window.onload = init;
+
+// 软切换离开本页时：停掉正在进行的续期事件流（与整页跳转关掉连接的行为一致）
+window.__feCleanup = function () {
+    try { if (es) { es.close(); es = null; } } catch (e) {}
+};

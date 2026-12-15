@@ -8,6 +8,9 @@
    3) 淡入淡出由 CSS 的 @view-transition 完成（见 nav.css / 首页内联样式）。
    ========================================================== */
 (function () {
+    // 软切换的 iframe 内不再重复预取（由外层页面统一负责）
+    try { if (window.top !== window.self) return; } catch (e) { return; }
+    var MOBILE_UA = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent || '');
     var PAGES = [
         '/',
         '/FactoryEntry/Report/debug.html',
@@ -30,7 +33,9 @@
             var s = document.createElement('script');
             s.type = 'speculationrules';
             s.textContent = JSON.stringify({
-                prefetch: [{ source: 'list', urls: urls, eagerness: 'moderate' }]
+                // 手机端没有 hover，直接在页面打开后预取，点导航时才能更快；
+                // 桌面端仍等悬停/按下再预取，不浪费流量
+                prefetch: [{ source: 'list', urls: urls, eagerness: MOBILE_UA ? 'eager' : 'moderate' }]
             });
             document.head.appendChild(s);
         } catch (e) { /* 预取失败不影响正常跳转 */ }
@@ -59,6 +64,13 @@
             })(links[i]);
         }
     };
+    if (MOBILE_UA) {
+        // 不支持 Speculation Rules 的手机浏览器：页面加载完空闲后直接预取全部功能页
+        var prefetchAll = function () { PAGES.forEach(prefetch); };
+        if (document.readyState === 'complete') setTimeout(prefetchAll, 400);
+        else window.addEventListener('load', function () { setTimeout(prefetchAll, 400); }, { once: true });
+        return;
+    }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
     else bind();
 })();

@@ -986,12 +986,17 @@ async function doRenewEnable(){
             const list = [...new Set((p.assignedIds || []).concat(ctx.recId))];
             await api('/FactoryEntry/Admin/api/person/receptionists',{loc:CUR,idBase64:ctx.ids[0],receptionists:list});
             ctx.bindingSaved = true;
+            if(window.__feClosed) return;
         }
         const payload = { pwd: ADMIN_PWD, loc: CUR, idBase64s: ctx.ids, from: from, to: to, enableRenew: enableRenew };
         if(ctx.mode === 'rec') payload.recId = ctx.recId;
+        if(window.__feClosed) return;
+        const ac = new AbortController();
+        ctx.ac = ac;
         const resp = await fetch('/FactoryEntry/Admin/api/renew/batch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: ac.signal,
             body: JSON.stringify(payload)
         });
         // 校验类错误还没开流，是普通 JSON
@@ -1030,6 +1035,7 @@ async function doRenewEnable(){
                 : '全部开单失败', j.successCount > 0 ? 0 : 1);
         }
     }catch(e){
+        if(window.__feClosed) return;
         if(err) err.textContent = e.message || '开单失败';
         // 进度台已经替换掉了底部按钮，这里把它恢复回来
         const c = document.getElementById('renewCancel');
@@ -1410,6 +1416,12 @@ function renderInfo(j){
 }
 
 document.getElementById('q').addEventListener('input',e=>{KW=e.target.value;renderPeople();});
+// 软切换离开本页时：中止正在进行的开单流（关闭连接 = 服务端停止后续提交）
+window.__feCleanup = function(){
+    window.__feClosed = true;
+    try{ if(RENEW_CTX && RENEW_CTX.planTimer) clearTimeout(RENEW_CTX.planTimer); }catch(e){}
+    try{ if(RENEW_CTX && RENEW_CTX.ac) RENEW_CTX.ac.abort(); }catch(e){}
+};
 load();
 </script>
 </body>

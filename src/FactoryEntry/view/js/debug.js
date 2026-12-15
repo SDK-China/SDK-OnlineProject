@@ -1,6 +1,14 @@
 // 入厂报备 Debug 面板前端逻辑（纯前后端分离：fetch JSON，自行渲染）
 const API_BASE = '/FactoryEntry/Report';
 
+// 手机端软切换离开本页时：立刻停掉「一键发送全部」的后续队列
+window.__feStop = false;
+window.__feAbort = null;
+window.__feCleanup = function () {
+    window.__feStop = true;
+    if (window.__feAbort) { try { window.__feAbort.abort(); } catch (e) {} }
+};
+
 let locs = [];
 const loadedLocs = {};
 
@@ -264,10 +272,15 @@ const container = mainBtn.closest('#pending-box-' + loc) || mainBtn.closest('#cu
     if (btns.length === 0) return alert('当前面板下没有找到可发送的数据包');
     const pwd = prompt("⚠️ 批量发送确认\n即将为您自动发送这 " + btns.length + " 个数据包。\n为了防止触发风控，每个请求之间会强制间隔 5 秒。\n\n请输入操作密码：");
     if (!pwd) return;
+    window.__feStop = false;
+    if (window.__feAbort) { try { window.__feAbort.abort(); } catch (e) {} }
+    const batchAc = new AbortController();
+    window.__feAbort = batchAc;
     mainBtn.innerText = "🚀 队列自动发送中...";
     mainBtn.disabled = true;
     mainBtn.style.opacity = "0.7";
     for (let i = 0; i < btns.length; i++) {
+        if (window.__feStop) break;
         const b = btns[i];
         if (b.innerText.includes("✅")) continue;
         b.innerText = "发送中...";
@@ -276,6 +289,7 @@ const container = mainBtn.closest('#pending-box-' + loc) || mainBtn.closest('#cu
             const res = await fetch(API_BASE + '/manual-send', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                signal: batchAc.signal,
                 body: JSON.stringify({
                     loc: b.getAttribute('data-loc'),
                     targetDate: b.getAttribute('data-date'),
@@ -289,7 +303,9 @@ const container = mainBtn.closest('#pending-box-' + loc) || mainBtn.closest('#cu
             else { b.innerText = "❌ 失败: " + data.msg; b.style.background = "linear-gradient(135deg, #ef4444, #dc2626)"; }
         } catch (e) { b.innerText = "❌ 网络异常"; b.style.background = "linear-gradient(135deg, #ef4444, #dc2626)"; }
         await new Promise(r => setTimeout(r, 5000));
+        if (window.__feStop) break;
     }
+    if (window.__feStop) return;
     mainBtn.innerText = "✅ 批量发送完成";
     mainBtn.style.background = "linear-gradient(135deg, #10b981, #059669)";
     mainBtn.style.opacity = "1";

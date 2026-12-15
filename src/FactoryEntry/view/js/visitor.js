@@ -9,6 +9,7 @@ let currentFetchVersion = 0;
 const INTERVAL = 120;
 let countDown = INTERVAL;
 let timer = null;
+let fetchLoopTimer = null;
 
 // 北京时间 MM/DD（与后端 getFormattedDate 保持一致）
 function getFormattedDate(ts) {
@@ -191,6 +192,7 @@ function loadData(isAuto) {
     };
 
     const doFetchWithRetry = (index, retriesLeft) => {
+        if (window.__feStopped) return;
         const id = idList[index];
         fetch(API_BASE + '/visitor-card-data?loc=' + currentLoc + '&id=' + encodeURIComponent(id))
             .then(r => r.json())
@@ -257,11 +259,21 @@ function loadData(isAuto) {
         doFetchWithRetry(index, 2);
     };
 
-    const loopTimer = setInterval(() => {
+    if (fetchLoopTimer) clearInterval(fetchLoopTimer);
+    const loopTimer = fetchLoopTimer = setInterval(() => {
+        if (window.__feStopped) { clearInterval(loopTimer); if (fetchLoopTimer === loopTimer) fetchLoopTimer = null; return; }
         sendOne();
-        if (sent >= idList.length) clearInterval(loopTimer);
+        if (sent >= idList.length) { clearInterval(loopTimer); if (fetchLoopTimer === loopTimer) fetchLoopTimer = null; }
     }, delayMs);
 }
+
+// 软切换离开本页时：停掉倒计时刷新和分页拉取，避免后台继续查询
+window.__feCleanup = function () {
+    window.__feStopped = true;
+    try { if (timer) { clearInterval(timer); timer = null; } } catch (e) {}
+    try { currentFetchVersion++; } catch (e) {}
+    try { if (fetchLoopTimer) { clearInterval(fetchLoopTimer); fetchLoopTimer = null; } } catch (e) {}
+};
 
 function sortAndFilter() {
     const container = document.getElementById('cardList');

@@ -471,6 +471,13 @@
 
 <script>
 (function () {
+    // 手机端软切换离开本页时：中止保存/开单请求（关掉连接 = 服务端停止后续提交）
+    window.__feClosed = false;
+    window.__feAbort = null;
+    window.__feCleanup = function () {
+        window.__feClosed = true;
+        if (window.__feAbort) { try { window.__feAbort.abort(); } catch (e) {} }
+    };
     var state = {
         idTypes: [],
         imageServiceUrl: "https://dingtalk.avaryholding.com:8443/dingplus/image/uploadFile",
@@ -1272,9 +1279,14 @@ function switchPane(btn) {
             log.scrollTop = log.scrollHeight;
         }
 
+        if (window.__feClosed) return Promise.resolve();
+        if (window.__feAbort) { try { window.__feAbort.abort(); } catch (e) {} }
+        var rangeAc = new AbortController();
+        window.__feAbort = rangeAc;
         return fetch("/FactoryEntry/Builder/open-range", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: rangeAc.signal,
             body: JSON.stringify({ pwd: pwd, loc: f.loc, key: key, from: f.from, to: f.to })
         }).then(function (r) {
             if (!r.ok) {
@@ -1370,9 +1382,14 @@ function switchPane(btn) {
         var runBox = el("saveRun");
         if (runBox) runBox.style.display = "none";
 
+        if (window.__feClosed) return;
+        if (window.__feAbort) { try { window.__feAbort.abort(); } catch (e) {} }
+        var saveAc = new AbortController();
+        window.__feAbort = saveAc;
         fetch("/FactoryEntry/Builder/save", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: saveAc.signal,
             body: JSON.stringify({
                 loc: f.loc, pwd: pwd, payload: f.payload,
                 receptionistId: f.recId,
@@ -1380,6 +1397,7 @@ function switchPane(btn) {
                 allowOverwrite: true   // 前面已要求手输「覆盖」才走到这里
             })
         }).then(function (r) { return r.json(); }).then(function (j) {
+            if (window.__feClosed) return null;
             if (!j.ok) throw new Error(j.msg || "保存失败");
             var out = "✅ 已保存：" + j.name + " → " + (j.receptionist.name || j.receptionist.id);
             if (j.receptionist.created) out += "（接待人已新建入库）";
