@@ -185,14 +185,12 @@
         if (href === here) { e.preventDefault(); return; }
         e.preventDefault();
         history.pushState({ feSoft: href }, '', href);
-        refreshActive();
         showSoft(href);
     });
 
     window.addEventListener('popstate', function () {
         var href = location.pathname + location.search + location.hash;
         if (href === '/') { location.reload(); return; }
-        refreshActive();
         showSoft(href);
     });
 
