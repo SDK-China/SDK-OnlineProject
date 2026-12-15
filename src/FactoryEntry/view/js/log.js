@@ -1,6 +1,7 @@
 // 日志控制台前端逻辑（纯前后端分离 + Bootstrap 界面）
 let allLogs = [];
 let selectedLogs = new Set();
+let LOG_PWD = '';   // 只放在内存里：刷新页面就要重新输入
 
 // HTML 转义：IP / User-Agent 这些都来自请求头，属于外部可控内容，
 // 直接塞进 innerHTML 会形成存储型 XSS，这里必须转义后再渲染。
@@ -175,7 +176,7 @@ function renderAnalysis() {
     const realOpenLogs = logs.filter(function (l) { return l.action === '功能操作' && l.data && (l.data.feature === '选日期开单' || l.data.feature === '录入人员后开单') && !(l.data.result && l.data.result.ok === false); });
     const simLogs = logs.filter(function (l) { return effectivePacketType(l) === 'simulated'; });
     const failedActions = actionLogs.filter(function (l) { return l.data && l.data.result && l.data.result.ok === false; });
-    const failedLogins = actionLogs.filter(function (l) { return l.data && l.data.feature === '登录配置管理' && l.data.result && l.data.result.ok === false; });
+    const failedLogins = actionLogs.filter(function (l) { return l.data && (l.data.feature === '登录配置管理' || l.data.feature === '登录日志') && l.data.result && l.data.result.ok === false; });
     const actors = new Set();
     logs.forEach(function (l) { const op = l.operator || {}; if (op.clientId) actors.add('c:' + op.clientId); else if (op.ip) actors.add('ip:' + op.ip); });
     const pageMap = new Map();
@@ -199,7 +200,7 @@ function renderAnalysis() {
     if (failedLogins.length) {
         const last = failedLogins.slice().sort(function (a, b) { return parseLogTs(b) - parseLogTs(a); })[0];
         const op = (last && last.operator) || {};
-        insights.push({ level: failedLogins.length >= 3 ? 'danger' : 'warn', title: '登录失败', detail: '配置管理登录失败 ' + failedLogins.length + ' 次；最近一次：' + formatLogTime(last) + ' · ' + (op.ip || '未知IP') + (op.browser ? ' · ' + op.browser : '') + '。连续失败需注意是否有人在试密码。' });
+        insights.push({ level: failedLogins.length >= 3 ? 'danger' : 'warn', title: '登录失败', detail: '配置管理/日志查看登录失败 ' + failedLogins.length + ' 次；最近一次：' + formatLogTime(last) + ' · ' + (op.ip || '未知IP') + (op.browser ? ' · ' + op.browser : '') + '。连续失败需注意是否有人在试密码。' });
     }
     if (failedActions.length) {
         const last = failedActions.slice().sort(function (a, b) { return parseLogTs(b) - parseLogTs(a); })[0];
@@ -368,7 +369,36 @@ function getLogDate(log) {
     return String(raw || '').split('_')[0];
 }
 
+async function doLogLogin() {
+    const inp = document.getElementById('logGatePwd');
+    const btn = document.getElementById('logGateBtn');
+    const err = document.getElementById('logGateErr');
+    const pwd = (inp && inp.value) || '';
+    if (!pwd) { if (err) err.textContent = '请输入密码'; return; }
+    if (err) err.textContent = '';
+    btn.disabled = true; btn.textContent = '验证中…';
+    try {
+        const r = await fetch('/FactoryEntry/Log/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pwd: pwd })
+        });
+        const j = await r.json().catch(function () { return null; });
+        if (!r.ok || !j || !j.ok) throw new Error((j && j.msg) || '密码错误');
+        LOG_PWD = pwd;
+        document.getElementById('logGate').style.display = 'none';
+        document.getElementById('logMain').style.display = '';
+        fetchLogs();
+    } catch (e) {
+        if (err) err.textContent = e.message || '密码错误';
+        if (inp) { inp.value = ''; inp.focus(); }
+    } finally {
+        btn.disabled = false; btn.textContent = '进入';
+    }
+}
+
 async function fetchLogs() {
+    if (!LOG_PWD) return;
     const container = document.getElementById('logContainer');
     container.innerHTML = `
         <div class="card border-0">
@@ -381,9 +411,9 @@ async function fetchLogs() {
             </div>
         </div>`;
     try {
-        const planRes = await fetch('/FactoryEntry/Log/api/log-plan');
+        const planRes = await fetch('/FactoryEntry/Log/api/log-plan', { headers: { 'X-Log-Pwd': LOG_PWD } });
         const planData = await planRes.json();
-        if (!planData.success) throw new Error(planData.msg);
+        if (!planData.success) throw new Error(planData.msg || '没有权限读取日志');
         const chunks = planData.chunks;
         if (chunks.length === 0) {
             allLogs = [];
@@ -399,7 +429,7 @@ async function fetchLogs() {
         const fetchPromises = chunks.map(async (chunk) => {
             const batchRes = await fetch('/FactoryEntry/Log/api/log-batch', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Log-Pwd': LOG_PWD },
                 body: JSON.stringify({ keys: chunk })
             });
             const batchData = await batchRes.json();
@@ -707,4 +737,4 @@ async function clearLogs() {
     } catch (e) { alert('网络异常'); }
 }
 
-fetchLogs();
+// 进入页面先停在口令门，验证通过后才加载日志

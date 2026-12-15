@@ -147,3 +147,27 @@
 .trace-item.wide { grid-column: 1 / -1; }
 .trace-k { font-size: .68rem; color: #9ca3af; margin-bottom: 2px; }
 .trace-v { font-size: .78rem; color: #e5e7eb; word-break: break-all; line-height: 1.55; }
+
+/* 日志进入口令门（与配置管理/人员档案同一套密码卡片） */
+#logGate { margin: 26px auto 0; }
+.gate-box {
+    max-width: 560px; margin: 0 auto;
+    background: #fff; border: 1px solid #e7e9ee; border-radius: 14px;
+    padding: 18px 18px 14px;
+}
+.gate-hd { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+.gate-lock { font-size: 1.3rem; line-height: 1.25; }
+.gate-hd-t { min-width: 0; }
+.gate-box h5 { margin: 0 0 3px; font-size: .96rem; font-weight: 700; color: #111827; }
+.gate-tip { color: #6b7280; font-size: .78rem; margin: 0; line-height: 1.6; }
+.gate-row { display: flex; gap: 8px; }
+.gate-row .form-control { flex: 1 1 auto; min-width: 0; }
+.gate-row .btn { flex: 0 0 auto; padding: 0 20px; }
+.gate-err { color: #dc2626; font-size: .76rem; min-height: 18px; margin-top: 6px; }
+@media (max-width: 720px) {
+    #logGate { padding: 0 10px; margin-top: 16px; }
+    .gate-box { padding: 16px 14px 12px; border-radius: 12px; }
+    .gate-row { flex-direction: column; }
+    .gate-row .form-control { font-size: 16px; min-height: 44px; }
+    .gate-row .btn { width: 100%; min-height: 44px; }
+}

@@ -376,6 +376,10 @@ const ACTION_ROUTES = {
         feature: '清空日志', location: '日志',
         summary: '清空全部日志记录', detail: {}
     }),
+    '/FactoryEntry/Log/api/login': () => ({
+        feature: '登录日志', location: '日志',
+        summary: '登录日志控制台', detail: {}
+    }),
     '/FactoryEntry/Log/api/delete': (b) => {
         const keys = arr(b.keys);
         const types = {};

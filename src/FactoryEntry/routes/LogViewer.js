@@ -21,6 +21,21 @@ const redis = new Redis({
 // ==========================================
 const DRY_RUN_ID = '模拟实例(干跑)';
 
+// 🔐 日志查看密码：与「查看人员档案」同一个（521520）
+const LOG_PWD = '521520';
+const requireLogPwd = (req, res, next) => {
+    const pwd = String((req.headers && req.headers['x-log-pwd']) || (req.body && req.body.pwd) || (req.query && req.query.pwd) || '');
+    if (pwd !== LOG_PWD) return res.status(401).json({ success: false, ok: false, msg: '密码错误，拒绝访问' });
+    next();
+};
+
+// ---------- 口令校验（页面口令门用） ----------
+router.post('/api/login', express.json(), (req, res) => {
+    const pwd = String((req.body && req.body.pwd) || '');
+    if (pwd !== LOG_PWD) return res.status(401).json({ ok: false, msg: '密码错误' });
+    return res.json({ ok: true });
+});
+
 const collectPacketNodes = (node, depth = 0, out = []) => {
     if (!node || depth > 6) return out;
     if (Array.isArray(node)) {
@@ -61,7 +76,7 @@ const classifyPacket = (log) => {
 // ==========================================
 // 1. 提供后端 API：极限称重，按 10MB 物理红线进行智能打包
 // ==========================================
-router.get('/api/log-plan', async (req, res) => {
+router.get('/api/log-plan', requireLogPwd, async (req, res) => {
     try {
         if (!dbUrl || !dbToken) return res.json({ success: false, msg: '致命错误: 未能读取到任何环境变量密钥！' });
 
@@ -109,7 +124,7 @@ router.get('/api/log-plan', async (req, res) => {
 // ==========================================
 // 2. 提供后端 API：根据计划里的 Key 清单，执行极限拉取
 // ==========================================
-router.post('/api/log-batch', express.json(), async (req, res) => {
+router.post('/api/log-batch', express.json(), requireLogPwd, async (req, res) => {
     try {
         const { keys } = req.body;
         if (!keys || keys.length === 0) return res.json({ success: true, data: [] });
@@ -140,7 +155,7 @@ router.post('/api/log-batch', express.json(), async (req, res) => {
 // ==========================================
 router.post('/api/clear', express.json(), async (req, res) => {
     const { pwd } = req.body;
-    if (pwd !== '521520') return res.json({ success: false, msg: '密码错误，拒绝操作！' });
+    if (pwd !== LOG_PWD) return res.json({ success: false, msg: '密码错误，拒绝操作！' });
 
     try {
         const keys = await redis.keys('FactoryLog:*');
@@ -156,7 +171,7 @@ router.post('/api/clear', express.json(), async (req, res) => {
 // ==========================================
 router.post('/api/delete', express.json(), async (req, res) => {
     const { pwd, keys } = req.body;
-    if (pwd !== '521520') return res.json({ success: false, msg: '密码错误，拒绝操作！' });
+    if (pwd !== LOG_PWD) return res.json({ success: false, msg: '密码错误，拒绝操作！' });
     if (!keys || !Array.isArray(keys) || keys.length === 0) return res.json({ success: false, msg: '未提供要删除的记录！' });
 
     try {
