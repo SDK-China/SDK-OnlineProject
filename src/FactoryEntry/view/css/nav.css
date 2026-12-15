@@ -18,9 +18,13 @@
    - 只有 4 个颜色变量，别再加
    ========================================================== */
 
-/* 预先铺好浅色底：整页切换时浏览器先画这层，不会再闪一下黑屏；
-   固定纵向滚动条占位，避免长页面出现滚动条时把居中内容整体挤偏 */
-html { background: #f5f7fb; overflow-y: scroll; scrollbar-gutter: stable; }
+/* 预先铺好浅色底：整页切换时浏览器先画这层，不会再闪一下黑屏 */
+html { background: #f5f7fb; }
+/* 只有桌面鼠标设备才固定滚动条占位；手机（Via/WebView）不强制显示滚动条，
+   否则会常驻一条黑条，影响观感 */
+@media (hover: hover) and (pointer: fine) {
+    html { overflow-y: scroll; scrollbar-gutter: stable; }
+}
 
 .fe-nav {
     --fe-nav-rule: #e7e9ee;

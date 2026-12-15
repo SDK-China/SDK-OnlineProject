@@ -113,8 +113,9 @@
     }
     function setFrameTop() {
         var top = navBottom() + 'px';
-        if (currentFrame) currentFrame.style.top = top;
-        if (loadingFrame) loadingFrame.style.top = top;
+        var h = Math.max(120, window.innerHeight - navBottom()) + 'px';
+        if (currentFrame) { currentFrame.style.top = top; currentFrame.style.height = h; }
+        if (loadingFrame) { loadingFrame.style.top = top; loadingFrame.style.height = h; }
     }
 
     function showSoft(href) {
@@ -128,8 +129,9 @@
         var f = document.createElement('iframe');
         f.className = 'fe-soft-frame';
         f.setAttribute('title', '页面内容');
-        f.style.cssText = 'position:fixed;left:0;right:0;bottom:0;width:100%;border:0;margin:0;padding:0;background:transparent;opacity:0;visibility:hidden;z-index:30;transition:opacity .18s ease;';
+        f.style.cssText = 'position:fixed;left:0;right:0;width:100%;border:0;margin:0;padding:0;background:transparent;opacity:0;visibility:hidden;z-index:30;transition:opacity .18s ease;';
         f.style.top = navBottom() + 'px';
+        f.style.height = Math.max(120, window.innerHeight - navBottom()) + 'px';
 
         var settled = false;
         var timer = setTimeout(function () {
