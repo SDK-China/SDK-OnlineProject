@@ -17,7 +17,7 @@ const {
     PACKET_INTERVAL_MS, MAX_PACKETS_PER_RUN, estimateSeconds
 } = require('../service/OpenRange');
 const { openNdjson } = require('../service/ProgressStream');
-const { runOpen, planOf, nameOf } = require('../service/OpenRunner');
+const { runOpen, planOf, nameOf, boundRecIds } = require('../service/OpenRunner');
 const { decode, getBeijingDayId, delay } = require('../../../lib/utils');
 
 const redis = new Redis({
@@ -243,10 +243,15 @@ router.post('/api/renew/plan', express.json(), requirePwd, async (req, res) => {
         const loc = String(body.loc || '');
         const raw = Array.isArray(body.idBase64s) ? body.idBase64s : [];
         const ids = [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
+        // 加人接流程：只按新加的这位接待人开单（不传就是原来的分组口径）
+        const recId = String(body.recId || '').trim();
 
         if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
         if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开单的人' });
         if (ids.length > 60) return res.status(400).json({ ok: false, msg: '一次最多 60 人' });
+        if (recId && !((LOC_CONFIGS[loc].receptionists || {})[recId])) {
+            return res.status(400).json({ ok: false, msg: '接待人不存在：' + recId });
+        }
         const missing = ids.filter(id => !LOC_CONFIGS[loc].personDb[id]);
         if (missing.length) return res.status(400).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
 
@@ -256,7 +261,7 @@ router.post('/api/renew/plan', express.json(), requirePwd, async (req, res) => {
         } catch (e) { return res.status(400).json({ ok: false, msg: e.message }); }
 
         await hydrateNow(false);
-        const plan = planOf(loc, ids, dates);
+        const plan = planOf(loc, ids, dates, recId || undefined);
 
         if (plan.total > MAX_PACKETS_PER_RUN) {
             const maxDays = Math.max(1, Math.floor(MAX_PACKETS_PER_RUN / plan.groups.length));
@@ -303,11 +308,16 @@ router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => 
     const loc = String(body.loc || '');
     const raw = Array.isArray(body.idBase64s) ? body.idBase64s : [];
     const ids = [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
+    // 加人接流程：只按新加的这位接待人开单（不传就是原来的分组口径）
+    const recId = String(body.recId || '').trim();
 
     // ⛔ 这些都是"开流之前"的错误，必须按普通 JSON 返回，否则前端拿到的是半截流
     if (!LOC_CONFIGS[loc]) return res.status(400).json({ ok: false, msg: '厂区不存在' });
     if (!ids.length) return res.status(400).json({ ok: false, msg: '请先勾选要开单的人' });
     if (ids.length > 60) return res.status(400).json({ ok: false, msg: '一次最多 60 人' });
+    if (recId && !((LOC_CONFIGS[loc].receptionists || {})[recId])) {
+        return res.status(400).json({ ok: false, msg: '接待人不存在：' + recId });
+    }
     const missing = ids.filter(id => !LOC_CONFIGS[loc].personDb[id]);
     if (missing.length) return res.status(404).json({ ok: false, msg: '有 ' + missing.length + ' 个人不在库里，请刷新页面重试' });
 
@@ -318,8 +328,17 @@ router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => 
         return res.status(400).json({ ok: false, code: 'BAD_OPEN_DATE', msg: e.message });
     }
 
-    await hydrateNow(false);
-    const plan = planOf(loc, ids, dates);
+    if (recId) {
+        // 新接待人开单：绑定必须已经落库，否则一张都不发
+        await hydrateNow(true);
+        const notBound = ids.filter(id => !boundRecIds(loc, id).includes(recId));
+        if (notBound.length) {
+            return res.status(400).json({ ok: false, code: 'REC_NOT_BOUND', msg: '接待人还没有绑定到这个人，不能按这位接待人开单' });
+        }
+    } else {
+        await hydrateNow(false);
+    }
+    const plan = planOf(loc, ids, dates, recId || undefined);
     if (plan.total > MAX_PACKETS_PER_RUN) {
         const maxDays = Math.max(1, Math.floor(MAX_PACKETS_PER_RUN / plan.groups.length));
         return res.status(400).json({
@@ -348,7 +367,7 @@ router.post('/api/renew/batch', express.json(), requirePwd, async (req, res) => 
         });
 
         const out = await runOpen({
-            loc, ids, dates, enableRenew,
+            loc, ids, dates, enableRenew, recId: recId || undefined,
             onEvent: ev => stream.send(ev),
             shouldStop: () => stream.closed
         });

@@ -20,7 +20,7 @@
   --muted:#8b97b6;
   --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
 }
-html{-webkit-text-size-adjust:100%}
+html{-webkit-text-size-adjust:100%;background:#080b14}
 body{
   margin:0;min-height:100vh;background:var(--bg);color:var(--text);
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
@@ -147,6 +147,13 @@ footer code{font-family:var(--mono);color:#6f7c9c}
   .grid{grid-template-columns:1fr}
   .card code{font-size:10px}
   .note{display:none}
+}
+/* 跨文档切换：支持的浏览器从旧页面平滑淡入，不支持则忽略 */
+@view-transition { navigation: auto; }
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: 160ms; animation-timing-function: ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 }
 </style>
 </head>
@@ -298,6 +305,7 @@ footer code{font-family:var(--mono);color:#6f7c9c}
 
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
+<script src="/FactoryEntry/assets/js/smooth.js"></script>
 <script>
 (function(){
   var clock = document.getElementById('clock');

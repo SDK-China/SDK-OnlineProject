@@ -12,6 +12,7 @@
 
     <div id="feNav"></div>
     <script src="/FactoryEntry/assets/js/nav.js"></script>
+    <script src="/FactoryEntry/assets/js/smooth.js"></script>
 
 <div class="container" id="gate">
     <div class="gate-box">
@@ -628,7 +629,16 @@ function openDlg(title,bodyHtml,onOk){
     btn.onclick=async()=>{ try{ await onOk(); }catch(e){ tip(e.message,1); } };
     bootstrap.Modal.getOrCreateInstance(document.getElementById('dlg')).show();
 }
-function closeDlg(){ bootstrap.Modal.getOrCreateInstance(document.getElementById('dlg')).hide(); }
+function closeDlg(){
+    const el = document.getElementById('dlg');
+    const inst = bootstrap.Modal.getOrCreateInstance(el);
+    // 还在打开动画里时 Bootstrap 会忽略 hide()：等 shown 后再收，避免"点了保存没反应"
+    if(inst._isTransitioning && inst._isShown){
+        el.addEventListener('shown.bs.modal', function(){ inst.hide(); }, { once: true });
+        return;
+    }
+    inst.hide();
+}
 
 // ---------- 操作 ----------
 async function togglePerson(idBase64,el,kind){
@@ -691,22 +701,36 @@ function openBatchRenew(){
     openRenewDialog(ids, null, 'batch');
 }
 
-function openRenewDialog(arg, el, mode){
+function openRenewDialog(arg, el, mode, extra){
     const ids = Array.isArray(arg) ? arg.slice() : [arg];
     const names = ids.map(function(id){ const q = curPerson(id); return q ? q.name : id; });
-    const isRenew = mode !== 'batch';
+    // mode='rec'：给某人「加人接」后，按新接待人只给他开单（日期弹层复用这一套）
+    const isRec = mode === 'rec';
+    const recId = isRec && extra ? String(extra.recId || '') : '';
+    const recName = isRec && extra ? String(extra.recName || recId) : '';
+    const isRenew = !isRec && mode !== 'batch';
     if(RENEW_CTX && RENEW_CTX.planTimer) clearTimeout(RENEW_CTX.planTimer);
-    RENEW_CTX = { ids: ids, el: el, mode: isRenew ? 'renew' : 'batch', busy: false, plan: null, planTimer: null };
+    RENEW_CTX = {
+        ids: ids, el: el, mode: isRec ? 'rec' : (isRenew ? 'renew' : 'batch'),
+        recId: recId, recName: recName, bindingSaved: false,
+        busy: false, plan: null, planTimer: null
+    };
 
     const today = bjToday(), maxDay = bjDay(30);
-    document.getElementById('renewTitle').textContent = isRenew
-        ? (ids.length === 1 ? ('开启「' + (names[0] || '该员工') + '」的自动续期') : ('开启这 ' + ids.length + ' 个人的自动续期'))
-        : (ids.length === 1 ? ('给「' + (names[0] || '该员工') + '」开单') : ('给这 ' + ids.length + ' 个人开单'));
+    document.getElementById('renewTitle').textContent = isRec
+        ? ('给「' + (names[0] || '该员工') + '」加接待人「' + recName + '」并开单')
+        : (isRenew
+            ? (ids.length === 1 ? ('开启「' + (names[0] || '该员工') + '」的自动续期') : ('开启这 ' + ids.length + ' 个人的自动续期'))
+            : (ids.length === 1 ? ('给「' + (names[0] || '该员工') + '」开单') : ('给这 ' + ids.length + ' 个人开单')));
+
+    const warn = isRec
+        ? '<div class="renew-warn">选好日期后，会先把 <b>' + esc(recName) + '</b> 加为「' + esc(names[0] || '该员工') + '」的接待人，再按这位接待人<b>只给他</b>提交访客单（区间里每天一张，无法撤回）。<br>原有接待人的单不受影响。</div>'
+        : (isRenew
+            ? '<div class="renew-warn">开启自动续期<b>必须同时开单</b>，开单成功才开启。</div>'
+            : '<div class="renew-warn">这一步会<b>真实提交访客单</b>：区间里每天各一张，无法撤回。</div>');
 
     document.getElementById('renewBody').innerHTML =
-        (isRenew
-            ? '<div class="renew-warn">开启自动续期<b>必须同时开单</b>，开单成功才开启。</div>'
-            : '<div class="renew-warn">这一步会<b>真实提交访客单</b>：区间里每天各一张，无法撤回。</div>')
+        warn
         + (ids.length > 1
             ? '<div class="renew-people">' + names.map(function(n){ return '<span class="renew-chip">' + esc(n) + '</span>'; }).join('') + '</div>'
               + '<div class="renew-rule">按接待人分组开单：<b>同一个接待人的几个人拼成一张单</b>，不同接待人分开。合计单数见下面。</div>'
@@ -720,14 +744,16 @@ function openRenewDialog(arg, el, mode){
         +   '<span class="renew-chk-tip">' + (isRenew
                 ? '（这一步就是开续期，不能取消；只想开单请用「选日期开单」）'
                 : '（不勾就只开单；勾了这些人才会在到期时自动出单）') + '</span></label>'
-        + '<div class="renew-hint">开单成功后，这些人会<b>自动加入访客通</b>（刚开出来的单本来就该能查到）。<br>提交的每一张都是真实访客单，无法撤回。</div>'
+        + '<div class="renew-hint">' + (isRec
+            ? '开单成功后，这个人会<b>自动加入访客通</b>；就算开单失败，接待人绑定也会保留（之后可用「选日期开单」补开）。<br>提交的每一张都是真实访客单，无法撤回。'
+            : '开单成功后，这些人会<b>自动加入访客通</b>（刚开出来的单本来就该能查到）。<br>提交的每一张都是真实访客单，无法撤回。') + '</div>'
         + '<div class="adm-err-msg mb-0" id="renewErr" style="min-height:18px"></div>';
 
     const cancel = document.getElementById('renewCancel');
     if(cancel) cancel.textContent = '取消';
     const ok = document.getElementById('renewOk');
     ok.style.display = ''; ok.disabled = false;
-    ok.textContent = '提交开单';
+    ok.textContent = isRec ? '确认并开单' : '提交开单';
     ok.onclick = doRenewEnable;
 
     const fromI = document.getElementById('planFrom'), toI = document.getElementById('planTo');
@@ -766,7 +792,9 @@ function refreshPlan(){
     ctx.planTimer = setTimeout(async function(){
         if(RENEW_CTX !== ctx) return;
         try{
-            const j = await api('/FactoryEntry/Admin/api/renew/plan', { loc: CUR, idBase64s: ctx.ids, from: from, to: to });
+            const planBody = { loc: CUR, idBase64s: ctx.ids, from: from, to: to };
+            if(ctx.mode === 'rec' && ctx.recId) planBody.recId = ctx.recId;
+            const j = await api('/FactoryEntry/Admin/api/renew/plan', planBody);
             if(RENEW_CTX !== ctx) return;
             ctx.plan = j;
             box.className = 'renew-plan ok';
@@ -813,7 +841,7 @@ function renderRenewResult(j){
             + '</div>';
     }).join('');
 
-    document.getElementById('renewTitle').textContent = '开单结果' + (okGroups ? '' : '（全部失败）');
+    document.getElementById('renewTitle').textContent = (RENEW_CTX && RENEW_CTX.mode === 'rec' ? '开单结果 · 已加入接待人' : '开单结果') + (okGroups ? '' : '（全部失败）');
     document.getElementById('renewBody').innerHTML =
         head + rows
         + '<div class="renew-hint">已提交的单据无法撤回，可到「日志」页查看明细。</div>';
@@ -930,16 +958,20 @@ async function doRenewEnable(){
 
     const span = from === to ? from : (from + ' ~ ' + to);
     const secText = ctx.plan.seconds ? ('预计约 ' + fmtDur(ctx.plan.seconds) + '（每张间隔 ' + Math.round((ctx.plan.intervalMs || 5000) / 1000) + ' 秒）') : '';
+    const personName = ((curPerson(ctx.ids[0]) || {}).name) || '该员工';
+    const lead = ctx.mode === 'rec'
+        ? '会先把 <b>' + esc(ctx.recName) + '</b> 加为「' + esc(personName) + '」的接待人，再按这位接待人只给他提交「' + esc(span) + '」的 <b style="color:#dc2626">' + ctx.plan.packets + '</b> 张真实访客单（' + ctx.plan.groups.length + ' 组 × ' + ctx.plan.days + ' 天）。'
+        : '将为「' + esc(span) + '」提交 <b style="color:#dc2626">' + ctx.plan.packets + '</b> 张真实访客单'
+            + '（' + ctx.plan.groups.length + ' 组 × ' + ctx.plan.days + ' 天）。';
     const yes = await askDialog({
         title: '确认提交',
-        html: '将为「' + esc(span) + '」提交 <b style="color:#dc2626">' + ctx.plan.packets + '</b> 张真实访客单'
-            + '（' + ctx.plan.groups.length + ' 组 × ' + ctx.plan.days + ' 天）。'
+        html: lead
             + (secText ? '<br>' + secText + '，期间界面会逐张显示结果。' : '')
             + (enableRenew
                 ? '<br><br>开成的人会同时加入<b>自动续期</b>名单，之后到期会自动出单。'
                 : '<br><br>开成的人只打开<b>访客通</b>，<b>不会</b>开启自动续期。')
             + '<br>提交后无法撤回。',
-        ok: '确认提交 ' + ctx.plan.packets + ' 张',
+        ok: (ctx.mode === 'rec' ? '确认开单 ' : '确认提交 ') + ctx.plan.packets + ' 张',
         danger: true
     });
     if(!yes) return;
@@ -947,10 +979,20 @@ async function doRenewEnable(){
 
     ctx.busy = true; ok.disabled = true; ok.textContent = '提交中…';
     try{
+        // 加人接：先保存绑定（失败就不开单），再按这位新接待人开单
+        if(ctx.mode === 'rec' && !ctx.bindingSaved){
+            const p = curPerson(ctx.ids[0]);
+            if(!p) throw new Error('人员不存在，刷新页面再试');
+            const list = [...new Set((p.assignedIds || []).concat(ctx.recId))];
+            await api('/FactoryEntry/Admin/api/person/receptionists',{loc:CUR,idBase64:ctx.ids[0],receptionists:list});
+            ctx.bindingSaved = true;
+        }
+        const payload = { pwd: ADMIN_PWD, loc: CUR, idBase64s: ctx.ids, from: from, to: to, enableRenew: enableRenew };
+        if(ctx.mode === 'rec') payload.recId = ctx.recId;
         const resp = await fetch('/FactoryEntry/Admin/api/renew/batch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pwd: ADMIN_PWD, loc: CUR, idBase64s: ctx.ids, from: from, to: to, enableRenew: enableRenew })
+            body: JSON.stringify(payload)
         });
         // 校验类错误还没开流，是普通 JSON
         if(!resp.ok){
@@ -978,16 +1020,32 @@ async function doRenewEnable(){
             await load(true);
         }
         renderRenewResult(j);
-        tip(j.successCount > 0
-            ? ('开成 ' + ((j.packets && j.packets.ok) || 0) + ' 张单' + (j.enableRenew ? '，续期已开' : ''))
-            : '全部开单失败', j.successCount > 0 ? 0 : 1);
+        if(ctx.mode === 'rec'){
+            tip(j.successCount > 0
+                ? ('「' + ctx.recName + '」已加为接待人，开成 ' + ((j.packets && j.packets.ok) || 0) + ' 张单' + (j.enableRenew ? '，续期已开' : ''))
+                : ('「' + ctx.recName + '」已加为接待人，但开单全部失败'), j.successCount > 0 ? 0 : 1);
+        }else{
+            tip(j.successCount > 0
+                ? ('开成 ' + ((j.packets && j.packets.ok) || 0) + ' 张单' + (j.enableRenew ? '，续期已开' : ''))
+                : '全部开单失败', j.successCount > 0 ? 0 : 1);
+        }
     }catch(e){
         if(err) err.textContent = e.message || '开单失败';
         // 进度台已经替换掉了底部按钮，这里把它恢复回来
         const c = document.getElementById('renewCancel');
         if(c) c.disabled = false;
-        if(document.getElementById('runLog')) return;   // 已进入流式阶段，让进度台留在屏幕上
-        ok.style.display = ''; ok.disabled = false; ok.textContent = '提交开单';
+        // 加人接：绑定已经保存成功，即使开单失败也要把新接待人显示出来（绑定保留）
+        if(ctx.mode === 'rec' && ctx.bindingSaved){
+            try{ await load(true); }catch(e2){}
+        }
+        if(document.getElementById('runLog')){
+            // 已进入流式阶段：进度台留在屏幕上，把失败原因补到最后一行
+            runLine('bad', '❌ ' + esc(e.message || '开单失败'));
+            const eta2 = document.getElementById('runEta');
+            if(eta2) eta2.textContent = '已中断' + (ctx.mode === 'rec' ? '（接待人已加入）' : '');
+            return;
+        }
+        ok.style.display = ''; ok.disabled = false; ok.textContent = ctx.mode === 'rec' ? '确认并开单' : '提交开单';
     }finally{
         if(RENEW_CTX) RENEW_CTX.busy = false;
     }
@@ -1164,7 +1222,8 @@ function addRec(idBase64){
     const avail=DATA[CUR].receptionists.filter(r=>!has.has(r.id));
     if(!avail.length) return tip('该厂区没有其他接待人了',1);
     openDlg('给「'+p.name+'」加一个接待人',
-        '<div class="text-muted mb-2" style="font-size:.75rem">现在由：'+(p.assigned.length?p.assigned.map(a=>esc(a.name)).join('、'):'（没人接）')+'</div>'
+        '<div class="text-muted mb-2" style="font-size:.75rem">现在由：'+(p.assigned.length?p.assigned.map(a=>esc(a.name)).join('、'):'（没人接）')
+        +'<br>选好接待人后还要<b>选日期开单</b>：只按这位新接待人给他提交访客单。</div>'
         +avail.map(r=>'<label class="d-flex align-items-center gap-2 p-2 border rounded mb-2" style="cursor:pointer">'
             +'<input type="radio" name="newrec" value="'+esc(r.id)+'">'
             +'<span><b>'+esc(r.name||r.id)+'</b> <span class="text-muted" style="font-size:.75rem">'+esc(r.dept||'')+'</span><br>'
@@ -1172,10 +1231,17 @@ function addRec(idBase64){
         async()=>{
             const sel=document.querySelector('input[name=newrec]:checked');
             if(!sel) return tip('请选一个接待人',1);
-            const nm=(DATA[CUR].receptionists.find(x=>x.id===sel.value)||{}).name||sel.value;
-            if(!confirm('确认让「'+nm+'」也来接「'+p.name+'」？\n\n这会让该员工按新接待人额外生成一单，报文内容会随之变化。')) return;
-            await saveAssign(idBase64, [...p.assignedIds, sel.value]);
-            closeDlg(); tip('已添加接待人');
+            const rec=DATA[CUR].receptionists.find(x=>x.id===sel.value)||{};
+            const nm=rec.name||sel.value;
+            const dlg=document.getElementById('dlg');
+            let opened=false;
+            const openNext=function(){
+                if(opened) return; opened=true;
+                openRenewDialog(idBase64, null, 'rec', { recId: sel.value, recName: nm });
+            };
+            // 等选择弹层完全收起再开选日期弹层，避免两层遮罩/关闭动画打架
+            dlg.addEventListener('hidden.bs.modal', openNext, { once: true });
+            closeDlg();
         });
 }
 

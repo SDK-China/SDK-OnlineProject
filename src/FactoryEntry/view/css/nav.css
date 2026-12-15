@@ -18,6 +18,9 @@
    - 只有 4 个颜色变量，别再加
    ========================================================== */
 
+/* 预先铺好浅色底：整页切换时浏览器先画这层，不会再闪一下黑屏 */
+html { background: #f5f7fb; }
+
 .fe-nav {
     --fe-nav-rule: #e7e9ee;
     --fe-nav-ink: #111418;
@@ -125,4 +128,16 @@
 
 @media (prefers-reduced-motion: reduce) {
     .fe-nav__link { transition: none; }
+}
+
+/* 跨文档切换：支持的浏览器会从旧页面平滑淡入新页面（不支持则忽略，不影响功能） */
+@view-transition { navigation: auto; }
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation-duration: 160ms;
+    animation-timing-function: ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+    ::view-transition-old(root),
+    ::view-transition-new(root) { animation: none; }
 }
