@@ -20,6 +20,9 @@ const port = process.env.PORT || 3000;
 app.use(cors());
 app.use(bodyParser.json());
 
+// --- 访问 / 功能操作 审计日志（页面访问与关键操作留痕；写日志失败不影响业务） ---
+app.use(require('./src/FactoryEntry/service/AuditLog').middleware());
+
 // --- 前端静态文件托管 (view 目录下的 html/css/js) ---
 app.use('/lib', express.static(path.join(__dirname, 'lib')));
 app.use('/FactoryEntry/Report', express.static(path.join(__dirname, 'src/FactoryEntry/view/report')));

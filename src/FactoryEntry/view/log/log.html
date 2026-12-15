@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>🚀 Factory Auto-Renew 日志控制台</title>
+    <title>运行与访问日志中枢</title>
     <link rel="stylesheet" href="/lib/css/bootstrap.min.css">
     <link rel="stylesheet" href="/FactoryEntry/assets/css/nav.css">
     <link rel="stylesheet" href="/lib/css/atom-one-dark.min.css">
@@ -17,13 +17,19 @@
         <div class="card mb-3">
             <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-center gap-3">
                 <div>
-                    <h1 class="h5 mb-1">📊 智能运行日志中枢</h1>
-                    <p class="text-muted small mb-0">深度解析 UI生成、手动发送、自动续期的底层报文</p>
+                    <h1 class="h5 mb-1 log-title">运行与访问日志中枢</h1>
+                    <p class="text-muted small mb-0">访问痕迹、功能操作与发包记录全留痕 · 自动分析活跃度与异常</p>
                 </div>
                 <div class="d-flex gap-2">
                     <button class="btn btn-primary" onclick="fetchLogs()">🔄 刷新数据</button>
                     <button class="btn btn-outline-danger" onclick="clearLogs()">🗑️ 清空日志</button>
                 </div>
+            </div>
+        </div>
+
+        <div class="card mb-3 analysis-card">
+            <div class="card-body" id="analysisPanel">
+                <div class="analysis-loading">加载日志后自动分析…</div>
             </div>
         </div>
 
@@ -48,6 +54,8 @@
                         <option value="UI生成">UI生成</option>
                         <option value="手动发送">手动发送</option>
                         <option value="自动续期">自动续期</option>
+                        <option value="页面访问">页面访问</option>
+                        <option value="功能操作">功能操作</option>
                     </select>
                 </div>
                 <div class="d-flex align-items-center gap-2">

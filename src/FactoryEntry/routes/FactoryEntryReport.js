@@ -7,6 +7,7 @@ require('../../../lib/env');
 
 const { LOC_CONFIGS } = require('../config/FactoryEntryReport');
 const configStore = require('../service/ConfigStore');
+const auditLog = require('../service/AuditLog');
 const { submitApplication, getAllStatuses, checkSafeToRun, calculatePlan, calculatePendingPlan, resolveCustomReceptionists } = require('../service/FactoryEntryReport');
 const { decode, delay, getFormattedDate } = require('../../../lib/utils');
 // 执行上限保护（298.5 秒强制落盘，见 config/FactoryEntryAutoRenew.js）
@@ -36,38 +37,8 @@ const bjTimeStr = (ms) => new Date((ms || Date.now()) + 28800000).toISOString()
 // 本项目没有登录体系，能确认到的最小身份就是 IP + 设备 + 来源页面；
 // 自动任务（定时器/后台触发）没有请求上下文，标记为 system 并记录所在实例。
 // ==========================================
-const pickClientIp = (req) => {
-    if (!req) return "";
-    const h = req.headers || {};
-    const rawXff = Array.isArray(h['x-forwarded-for']) ? h['x-forwarded-for'][0] : String(h['x-forwarded-for'] || '');
-    const first = rawXff.split(',')[0];
-    return String(first || h['x-real-ip'] || (req.socket && req.socket.remoteAddress) || '').trim();
-};
-
-const buildOperatorMeta = (req) => {
-    const meta = {
-        at: bjTimeStr(Date.now()),
-        type: req ? 'http' : 'system',
-        ip: "",
-        ua: "",
-        referer: "",
-        method: "",
-        path: "",
-        server: {
-            host: (() => { try { return os.hostname(); } catch (e) { return ""; } })(),
-            region: process.env.VERCEL_REGION || "",
-            env: process.env.VERCEL_ENV || process.env.NODE_ENV || ""
-        }
-    };
-    if (req) {
-        meta.ip = pickClientIp(req);
-        meta.ua = String((req.headers && req.headers['user-agent']) || "").slice(0, 300);
-        meta.referer = String((req.headers && req.headers['referer']) || "").slice(0, 300);
-        meta.method = req.method || "";
-        meta.path = String(req.originalUrl || req.url || "").slice(0, 300);
-    }
-    return meta;
-};
+// 操作人信息统一由审计模块生成（IP / UA / 设备 / 浏览器 / 系统 / 访客标识 / 来源页面 / 实例）
+const buildOperatorMeta = (req) => auditLog.buildOperatorMeta(req);
 
 // ==========================================
 // 参与续期开关（配置管理页写入 Redis Set，不设过期时间）
