@@ -4,6 +4,7 @@
    ========================================== */
 
 /* 标题：左边框特色，与 debug 页一致 */
+.container { max-width: 1120px; padding-left: 16px; padding-right: 16px; }
 h1 {
     margin: 6px 0 18px 0; color: #111827; font-size: 1.25rem; font-weight: 700;
     border-left: 4px solid #3b82f6; padding-left: 10px;

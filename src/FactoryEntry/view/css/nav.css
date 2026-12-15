@@ -34,22 +34,15 @@ html { background: #f5f7fb; }
 }
 
 .fe-nav__in {
-    max-width: 1320px;              /* 与 Bootstrap .container 的当前断点一致 */
+    /* 全站固定同一个宽度：切换页面时顶部导航不左右跳动 */
+    max-width: 1120px;
     margin: 0 auto;
-    padding: 0 12px;
+    padding: 0 16px;
     height: 56px;
     display: flex;
     align-items: center;
     gap: 28px;
 }
-@media (min-width: 576px)  { .fe-nav__in { max-width: 540px; } }
-@media (min-width: 768px)  { .fe-nav__in { max-width: 720px; } }
-@media (min-width: 992px)  { .fe-nav__in { max-width: 960px; } }
-@media (min-width: 1200px) { .fe-nav__in { max-width: 1140px; } }
-@media (min-width: 1400px) { .fe-nav__in { max-width: 1320px; } }
-
-/* 固定宽度模式：data-max 优先于上面所有断点 */
-.fe-nav--fixed .fe-nav__in { max-width: var(--fe-nav-max, 1120px); padding: 0 16px; }
 
 /* 品牌位：给这条横条一个左锚点，不然一排胶囊像浮在半空 */
 .fe-nav__brand {

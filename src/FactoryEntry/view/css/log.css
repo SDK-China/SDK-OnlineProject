@@ -77,3 +77,5 @@
 /* 悬浮操作栏 */
 .bulk-bar { position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%) translateY(6rem); opacity: 0; background: #111827; color: #fff; padding: 10px 20px; border-radius: 999px; display: flex; gap: 12px; align-items: center; transition: all .3s; z-index: 50; pointer-events: none; }
 .bulk-bar.show { transform: translateX(-50%) translateY(0); opacity: 1; pointer-events: auto; }
+/* 与顶部导航保持同一内容宽度，切换页面时导航不会左右跳动 */
+.container { max-width: 1120px; padding-left: 16px; padding-right: 16px; }
