@@ -25,6 +25,10 @@ html { background: #f5f7fb; }
 @media (hover: hover) and (pointer: fine) {
     html { overflow-y: scroll; scrollbar-gutter: stable; }
 }
+@media (max-width: 720px) {
+    /* 手机端无论浏览器怎么声明指针能力，都不要常驻滚动条 */
+    html { overflow-y: auto !important; scrollbar-gutter: auto !important; }
+}
 
 .fe-nav {
     --fe-nav-rule: #e7e9ee;
