@@ -22,10 +22,17 @@ h1 .sub { font-size: .78rem; font-weight: 400; color: #6b7280; }
 .stat-panel .m { font-size: .74rem; color: #6b7280; margin-top: 4px; }
 .stat-panel .m b { font-weight: 700; }
 
-/* 厂区切换 tab（与 debug.css 一致） */
-.tabs { display: flex; gap: 8px; margin-bottom: 16px; position: sticky; top: 0; z-index: 100; background: #f3f4f6; padding: 10px 0; }
-.tab { flex: 1; text-align: center; padding: 11px 0; background: #e5e7eb; border-radius: 8px; color: #374151; font-weight: 700; cursor: pointer; transition: .2s; border: none; font-size: .88rem; }
-.tab.active { background: #3b82f6; color: #fff; box-shadow: 0 2px 4px rgba(59,130,246,.3); }
+/* 厂区切换：小分段控件，和「报备调试」同一套（不再是整行铺满的大蓝块） */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 18px; padding: 0; position: static; background: none; }
+.tab {
+    flex: 0 0 auto; min-width: 96px; padding: 7px 14px;
+    border: 1px solid #e5e7eb; border-radius: 8px; background: #fff;
+    color: #4b5563; font-size: .8rem; font-weight: 600; text-align: center;
+    cursor: pointer; transition: background .15s, border-color .15s, color .15s;
+}
+.tab:hover { background: #f2f4f7; }
+.tab.active { background: #edf1fe; border-color: #bfcdf7; color: #1d4ed8; box-shadow: none; }
+.tab:focus-visible { outline: 2px solid #93b4f5; outline-offset: 2px; }
 
 /* 面板（避开 Bootstrap 的 .card） */
 .panel { background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.1); margin-bottom: 18px; overflow: hidden; }
@@ -120,8 +127,8 @@ h1 .sub { font-size: .78rem; font-weight: 400; color: #6b7280; }
 @media (max-width: 720px) {
     .wrap, .container { padding-left: 10px; padding-right: 10px; }
     h1 { font-size: 1.05rem; margin: 4px 0 12px; }
-    .tabs { gap: 6px; padding: 8px 0; }
-    .tab { padding: 9px 0; font-size: .82rem; }
+    .tabs { margin-bottom: 14px; }
+    .tab { flex: 1 1 0; min-width: 0; padding: 8px 10px; }
     .stat-panel { padding: 11px 12px; }
     .stat-panel .v { font-size: 1.35rem; }
     .panel { border-radius: 10px; margin-bottom: 12px; }
@@ -227,7 +234,7 @@ h1 .sub { font-size: .78rem; font-weight: 400; color: #6b7280; }
 @keyframes admSweep { 100% { transform: translateX(100%); } }
 
 .sk-card   { height: 100px; border-radius: 12px; }
-.sk-pill   { height: 43px; flex: 1; border-radius: 8px; }
+.sk-pill   { height: 35px; width: 104px; flex: none; border-radius: 8px; }
 .sk-avatar { width: 30px; height: 30px; border-radius: 999px; flex: none; }
 .sk-cell   { height: 11px; border-radius: 6px; }
 .sk-switch { width: 36px; height: 19px; border-radius: 999px; }
@@ -243,6 +250,7 @@ h1 .sub { font-size: .78rem; font-weight: 400; color: #6b7280; }
 
 /* 手机上表格是"卡片 + 标签行"布局，骨架条也要跟着变成整行宽，否则看起来是一堆碎点 */
 @media (max-width: 720px) {
+    .sk-pill { flex: 1 1 0; width: auto; }
     .sk-cell { width: 100% !important; max-width: 150px; height: 10px; }
     .sk-switch { margin: 0 0 0 auto !important; }
     .sk-card { height: 107px; }
