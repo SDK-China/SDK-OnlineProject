@@ -26,9 +26,14 @@ html { background: #f5f7fb; }
     html { overflow-y: scroll; scrollbar-gutter: stable; }
 }
 @media (max-width: 720px) {
-    /* 手机端无论浏览器怎么声明指针能力，都不要常驻滚动条 */
-    html { overflow-y: auto !important; scrollbar-gutter: auto !important; }
+    /* 手机端无论浏览器怎么声明指针能力，都不要常驻滚动条（不用 !important，
+       否则会覆盖软切换时写在 html 上的 overflow:hidden，导致旧页面还能被滑动） */
+    html { overflow-y: auto; scrollbar-gutter: auto; }
 }
+
+/* 手机端软切换进行中：只保留顶部导航和当前 iframe，旧页面内容彻底不显示，
+   避免 Via 夜间模式下 iframe 背景异常时旧页面从下面透出来 */
+body.fe-soft-active > *:not(#feNav):not(.fe-soft-frame) { display: none !important; }
 
 .fe-nav {
     --fe-nav-rule: #e7e9ee;
