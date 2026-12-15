@@ -273,14 +273,16 @@
 
     <style>
     /* 顶部标签页 */
-    .b-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; position: sticky; top: 0; z-index: 50; background: #f3f4f6; padding: 10px 0; }
-    .b-tab { flex: 0 0 auto; min-width: 96px; text-align: center; padding: 7px 14px;
-        background: #fff; border: 1px solid #e5e7eb; border-radius: 8px;
-        color: #4b5563; font-size: .8rem; font-weight: 600; cursor: pointer;
-        transition: background .15s, border-color .15s, color .15s; }
-    .b-tab:hover { background: #f2f4f7; }
-    .b-tab.active { background: #edf1fe; border-color: #bfcdf7; color: #1d4ed8; box-shadow: none; }
-    .b-tab:focus-visible { outline: 2px solid #93b4f5; outline-offset: 2px; }
+    .b-tabs { display: inline-flex; align-items: center; gap: 2px; padding: 3px; margin-bottom: 14px;
+        background: #eef1f5; border-radius: 10px; }
+    .b-tab { border: 0; background: transparent; color: #667085;
+        font-size: .82rem; font-weight: 600; line-height: 1.4; min-width: 88px; padding: 6px 16px;
+        border-radius: 8px; text-align: center; cursor: pointer;
+        transition: background .15s, color .15s, box-shadow .15s; }
+    .b-tab:hover { color: #1f2937; }
+    .b-tab.active { background: #fff; color: #1d4ed8;
+        box-shadow: 0 1px 2px rgba(16,24,40,.08), 0 0 0 1px rgba(16,24,40,.04); }
+    .b-tab:focus-visible { outline: 2px solid #93b4f5; outline-offset: 1px; }
     .tab-pane { display: none; }
     .tab-pane.active { display: block; animation: fadeIn .2s ease; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
@@ -1728,8 +1730,7 @@ function switchPane(btn) {
    ========================================================== */
 :root { --bg: #f5f7fb; }
 
-/* 修：标签栏粘顶时背景和页面不一致，露出一条灰带 */
-.b-tabs { background: var(--bg); }
+/* 标签栏不再粘顶，背景由分段控件自己的轨道承担 */
 #outCard { scroll-margin-top: 72px; }
 
 /* 触屏基础：去掉点击蓝框与双击缩放等待 */
@@ -1757,15 +1758,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45
         padding: 10px 12px !important; margin-bottom: 12px !important; border-radius: 11px !important;
     }
 
-    /* ---------- 标签栏：粘顶分段条 ---------- */
-    .b-tabs {
-        gap: 6px; margin: 0 -12px 12px; padding: 8px 12px;
-        background: rgba(238, 241, 246, .95);
-        -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-        border-bottom: 1px solid rgba(22, 32, 44, .06);
-    }
-    .b-tab { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 9px 4px; font-size: 13px; border-radius: 9px; background: #fff; }
-    .b-tab.active { background: #edf1fe; border-color: #bfcdf7; color: #1d4ed8; }
+    /* ---------- 标签栏：分段控件撑满整行 ---------- */
+    .b-tabs { display: flex; width: 100%; margin: 0 0 12px; padding: 3px; }
+    .b-tab { flex: 1 1 0; min-width: 0; padding: 8px 6px; font-size: 12.5px; border-radius: 8px; }
 
     /* ---------- 卡片与字段 ---------- */
     .card { padding: 14px 14px 15px; border-radius: 13px; margin-bottom: 11px; }
@@ -1869,7 +1864,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid rgba(37, 99, 235, .45
     .st-ok, .st-err, .st-wait { font-size: 12px; }
     .rec-lb { flex-basis: 56px; }
     .ttl { font-size: 15.5px; }
-    .b-tabs { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
+    .b-tabs { margin-left: 0; margin-right: 0; }
     .cta { margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; }
 }
 </style>

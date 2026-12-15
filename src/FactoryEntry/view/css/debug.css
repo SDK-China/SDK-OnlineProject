@@ -68,30 +68,37 @@ body.bg-light {
 .pill.bad { color: var(--bad); background: var(--bad-soft); border-color: #f4c7c7; }
 .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: #f0dcb0; }
 
-/* ---------- 厂区切换：小分段控件，不再铺满整行 ---------- */
+/* ---------- 厂区切换：浅灰轨道 + 白色滑块的分段控件 ---------- */
 .tabs {
-    display: flex;
-    gap: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
     margin: 0 0 18px;
-    padding: 0;
-    position: static;
-    background: none;
+    background: #eef1f5;
+    border-radius: 10px;
 }
 .tab {
-    flex: 0 0 auto;
-    min-width: 96px;
-    padding: 7px 14px;
-    border: 1px solid var(--rule-2);
-    border-radius: 8px;
-    background: var(--paper);
-    color: var(--ink-2);
-    font-size: .8rem;
+    border: 0;
+    background: transparent;
+    color: #667085;
+    font-size: .82rem;
     font-weight: 600;
+    line-height: 1.4;
+    min-width: 88px;
+    padding: 6px 16px;
+    border-radius: 8px;
+    text-align: center;
     cursor: pointer;
-    transition: background .15s, border-color .15s, color .15s;
+    transition: background .15s, color .15s, box-shadow .15s;
 }
-.tab:hover { background: #f2f4f7; }
-.tab.active { background: var(--accent-soft); border-color: #bfcdf7; color: var(--accent); box-shadow: none; }
+.tab:hover { color: #1f2937; }
+.tab.active {
+    background: #fff;
+    color: var(--accent);
+    box-shadow: 0 1px 2px rgba(16,24,40,.08), 0 0 0 1px rgba(16,24,40,.04);
+}
+.tab:focus-visible { outline: 2px solid #93b4f5; outline-offset: 1px; }
 .loc-content { display: none; }
 .loc-content.active { display: block; }
 
@@ -507,8 +514,8 @@ pre.code-body { color: #e2b47a; white-space: pre-wrap; word-break: break-all; }
     .container { padding-left: 12px; padding-right: 12px; }
     .page-title { font-size: 1rem; }
     .page-head { margin-bottom: 14px; }
-    .tabs { margin-bottom: 14px; }
-    .tab { min-width: 0; flex: 1 1 0; padding: 8px 10px; }
+    .tabs { display: flex; width: 100%; margin-bottom: 14px; }
+    .tab { min-width: 0; flex: 1 1 0; padding: 7px 8px; font-size: .8rem; }
     .panel { padding: 13px 13px 14px; border-radius: 9px; }
     .panel > h2 { font-size: .8rem; }
     .panel > h2 .meta { width: 100%; margin-left: 0; }
